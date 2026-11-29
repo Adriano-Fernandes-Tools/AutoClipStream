@@ -741,6 +741,7 @@ details.resumo-box pre {
 .modal {
   width: 100%;
   max-width: 480px;
+  max-height: calc(100vh - 48px);
   background: var(--bg-surface);
   border: 1px solid var(--hairline-strong);
   border-radius: 12px;
@@ -748,6 +749,7 @@ details.resumo-box pre {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  overflow-y: auto;
 }
 
 .modal h2 { font-size: 16px; font-weight: 600; }
@@ -1074,8 +1076,8 @@ details.resumo-box pre {
 <!-- Modal Configurações Globais -->
 <div id="globalSettingsModal" class="modal-backdrop">
   <div class="modal" style="max-width:520px;">
-    <h2>⚙ Configurações Globais</h2>
-    <div class="form-grid" style="margin-top:14px;">
+    <h2>&#9881; Configurações Globais</h2>
+    <div class="form-grid" style="margin-top:14px;overflow-y:auto;flex:1;padding-right:2px;">
       <div class="field form-full">
         <label class="side-label" style="padding:0;font-size:11.5px;" for="inputDiretorioCanais">Pasta Raiz das Gravações</label>
         <div style="display:flex;gap:6px;margin-top:4px;">
@@ -1494,7 +1496,7 @@ function renderSidebar() {
       `<div><b>Perfil:</b> ${escapeHtml(hw.tier_label || hw.tier)}</div>` +
       `<div><b>CPU/RAM:</b> ${hw.cpu?.cores || '?'} cores / ${hw.cpu?.threads || '?'} threads · ${hw.ram_total_gb || '?'} GB RAM</div>` +
       `<div><b>GPU:</b> ${escapeHtml(gpuTxt)}</div>` +
-      `<div><b>Recomendado:</b> Whisper <code>${escapeHtml(hw.recommended?.whisper_model || '')}</code> (${escapeHtml(hw.recommended?.whisper_device || '')}) · IA <code>${escapeHtml(hw.recommended?.llama_model?.label || '')}</code></div>`;
+      `<div><b>Recomendado:</b> Whisper <code>${escapeHtml(hw.recommended?.whisper_model || '')}</code> (${escapeHtml(hw.recommended?.whisper_device || '')})</div>`;
   }
 
   const inputMaxClips = document.getElementById('inputMaxClipsPerBlock');
