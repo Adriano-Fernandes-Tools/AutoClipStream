@@ -48,7 +48,9 @@ from config import (
     THUMB_WIDTH,
     VAD_ENABLED,
     VAD_MIN_SILENCE_MS,
+    VAD_MIN_SPEECH_MS,
     VAD_SPEECH_PAD_MS,
+    VAD_THRESHOLD,
     VIDEO_EXTENSIONS,
     WHISPER_BEAM_SIZE,
     WHISPER_COMPUTE_TYPE,
@@ -63,6 +65,7 @@ from config import (
     load_channels_config,
     load_manual_markers,
     sanitize_channel_name,
+    split_whisper_segment_by_words,
 )
 from hardware_profile import resolve_whisper_settings
 from premiere_xml import probe_video
@@ -120,6 +123,8 @@ def _transcrever_video(
         word_timestamps=True,
         vad_filter=VAD_ENABLED,
         vad_parameters={
+            "threshold": VAD_THRESHOLD,
+            "min_speech_duration_ms": VAD_MIN_SPEECH_MS,
             "min_silence_duration_ms": VAD_MIN_SILENCE_MS,
             "speech_pad_ms": VAD_SPEECH_PAD_MS,
         },
@@ -128,20 +133,24 @@ def _transcrever_video(
     segmentos: list[dict[str, Any]] = []
     for seg in raw_segments:
         txt = _limpar_alucinacoes(seg.text.strip())
-        if txt:
-            if getattr(seg, "words", None) and seg.words:
-                s_start = round(float(seg.words[0].start), 2)
-                s_end = round(float(seg.words[-1].end), 2)
-            else:
-                s_start = round(float(seg.start), 2)
-                s_end = round(float(seg.end), 2)
-            segmentos.append(
-                {
-                    "start": s_start,
-                    "end": s_end,
-                    "text": txt,
-                }
-            )
+        if not txt:
+            continue
+        sub_segs = split_whisper_segment_by_words(
+            words=list(getattr(seg, "words", None) or []),
+            fallback_start=float(seg.start),
+            fallback_end=float(seg.end),
+            fallback_text=txt,
+        )
+        for sub in sub_segs:
+            clean_sub = _limpar_alucinacoes(sub["text"])
+            if clean_sub:
+                segmentos.append(
+                    {
+                        "start": sub["start"],
+                        "end": sub["end"],
+                        "text": clean_sub,
+                    }
+                )
 
     meta = {
         "language": getattr(info, "language", language) or (language or "auto"),

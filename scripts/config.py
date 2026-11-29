@@ -149,8 +149,10 @@ WHISPER_COMPUTE_TYPE = "auto"
 WHISPER_BEAM_SIZE = 5
 WHISPER_LANGUAGE: str | None = "pt"
 VAD_ENABLED = True
-VAD_MIN_SILENCE_MS = 500
-VAD_SPEECH_PAD_MS = 200
+VAD_THRESHOLD = 0.55
+VAD_MIN_SPEECH_MS = 120
+VAD_MIN_SILENCE_MS = 280
+VAD_SPEECH_PAD_MS = 50
 
 FILTRAR_ALUCINACOES = True
 ALUCINACOES_WHISPER: tuple[str, ...] = (
@@ -299,6 +301,94 @@ def format_srt_time(seconds: float) -> str:
     minutes, rem = divmod(rem, 60_000)
     secs, ms = divmod(rem, 1000)
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{ms:03d}"
+
+
+def clamp_whisper_word_span(
+    word_text: str,
+    start: float,
+    end: float,
+    prev_end: float = 0.0,
+) -> tuple[float, float]:
+    """Limits an overly stretched Whisper word start so silence does not show future words."""
+    s = max(prev_end, float(start))
+    e = max(s + 0.05, float(end))
+    bare = re.sub(r"[^A-Za-z0-9À-ÿ]", "", word_text or "")
+    max_plausible = min(1.25, 0.35 + 0.08 * max(1, len(bare)))
+    if (e - s) > max_plausible:
+        # Whisper anchors the end of spoken words well after pauses, but pulls start backward into silence.
+        s = max(prev_end, e - max_plausible)
+    return round(s, 3), round(e, 3)
+
+
+def split_whisper_segment_by_words(
+    words: list[Any],
+    fallback_start: float,
+    fallback_end: float,
+    fallback_text: str,
+    max_gap_sec: float = 0.35,
+    max_words: int = 8,
+    max_chars: int = 44,
+) -> list[dict[str, Any]]:
+    """Splits a Whisper segment into natural subtitle phrases across silence gaps."""
+    clean_fallback = (fallback_text or "").strip()
+    if not words:
+        if not clean_fallback:
+            return []
+        s, e = clamp_whisper_word_span(clean_fallback, fallback_start, fallback_end)
+        # Do not keep long fallback spans for short lines
+        word_cnt = max(1, len(clean_fallback.split()))
+        max_line = min(4.5, 0.45 * word_cnt + 0.6)
+        if (e - s) > max_line:
+            s = max(float(fallback_start), e - max_line)
+        return [{"start": round(s, 2), "end": round(e, 2), "text": clean_fallback}]
+
+    phrases: list[dict[str, Any]] = []
+    cur_tokens: list[str] = []
+    cur_start: float | None = None
+    cur_end: float = 0.0
+    prev_end: float = 0.0
+
+    for w in words:
+        tok = (getattr(w, "word", None) or "").strip()
+        if not tok:
+            continue
+        w_start, w_end = clamp_whisper_word_span(tok, float(w.start), float(w.end), prev_end=prev_end)
+
+        if cur_tokens:
+            gap = w_start - cur_end
+            cur_len = sum(len(t) for t in cur_tokens) + len(cur_tokens) - 1
+            should_split = (
+                gap >= max_gap_sec
+                or len(cur_tokens) >= max_words
+                or (cur_len + 1 + len(tok) > max_chars and gap >= 0.08)
+            )
+            if should_split:
+                phrase_txt = re.sub(r"\s+([,.!?;:])", r"\1", " ".join(cur_tokens)).strip()
+                if phrase_txt:
+                    phrases.append({
+                        "start": round(cur_start if cur_start is not None else cur_end, 2),
+                        "end": round(cur_end, 2),
+                        "text": phrase_txt,
+                    })
+                cur_tokens = []
+                cur_start = None
+
+        if cur_start is None:
+            cur_start = w_start
+        cur_tokens.append(tok)
+        cur_end = max(w_end, w_start + 0.05)
+        prev_end = cur_end
+
+    if cur_tokens:
+        phrase_txt = re.sub(r"\s+([,.!?;:])", r"\1", " ".join(cur_tokens)).strip()
+        if phrase_txt:
+            phrases.append({
+                "start": round(cur_start if cur_start is not None else cur_end, 2),
+                "end": round(cur_end, 2),
+                "text": phrase_txt,
+            })
+
+    return phrases
 
 
 def gerar_srt_trecho(

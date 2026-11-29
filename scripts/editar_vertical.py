@@ -39,12 +39,15 @@ from config import (
     SUBPROCESS_FLAGS,
     VAD_ENABLED,
     VAD_MIN_SILENCE_MS,
+    VAD_MIN_SPEECH_MS,
     VAD_SPEECH_PAD_MS,
+    VAD_THRESHOLD,
     WHISPER_BEAM_SIZE,
     WHISPER_COMPUTE_TYPE,
     WHISPER_DEVICE,
     WHISPER_LANGUAGE,
     WHISPER_MODEL,
+    clamp_whisper_word_span,
 )
 from premiere_xml import probe_video
 
@@ -455,6 +458,8 @@ def transcribe_clip_words(
         condition_on_previous_text=False,
         vad_filter=VAD_ENABLED,
         vad_parameters={
+            "threshold": VAD_THRESHOLD,
+            "min_speech_duration_ms": VAD_MIN_SPEECH_MS,
             "min_silence_duration_ms": VAD_MIN_SILENCE_MS,
             "speech_pad_ms": VAD_SPEECH_PAD_MS,
         },
@@ -506,8 +511,12 @@ def transcribe_clip_words(
             if not cleaned or not re.search(r"[A-Za-z0-9À-ÿ]", cleaned):
                 continue
 
-            start = max(0.0, min(duration - 0.10, rel_start))
-            end = max(start + 0.10, min(duration, rel_end))
+            prev_end = words[-1]["end"] if words else 0.0
+            clamped_start, clamped_end = clamp_whisper_word_span(
+                cleaned, rel_start, rel_end, prev_end=prev_end
+            )
+            start = max(0.0, min(duration - 0.10, clamped_start))
+            end = max(start + 0.10, min(duration, clamped_end))
             words.append({"word": cleaned.upper(), "start": start, "end": end})
 
     words = _apply_word_corrections(words, correcoes)
