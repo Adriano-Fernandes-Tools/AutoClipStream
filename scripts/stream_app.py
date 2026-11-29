@@ -1045,6 +1045,7 @@ class AutoClipWatcher:
                                 if deletar_bloco and cortes_feitos > 0 and had_transcript:
                                     try:
                                         mkv_path.unlink(missing_ok=True)
+                                        mkv_path.with_suffix(".chat.jsonl").unlink(missing_ok=True)
                                         append_log("AUTO-CLIP", f"Bloco da fila (02_para_processar) removido para economizar espaço: {mkv_path.name}", channel=ch_name)
                                     except Exception as del_err:
                                         append_log("AUTO-CLIP", f"Aviso ao remover bloco da fila: {del_err}", channel=ch_name)
@@ -1226,11 +1227,17 @@ def build_state_payload() -> dict[str, Any]:
             }
         )
 
+    from hardware_profile import detect_hardware_profile
+
     return {
         "project_root": str(PROJECT_ROOT),
         "diretorio_canais_efetivo": str(get_canais_dir()),
+        "hardware_profile": detect_hardware_profile(),
         "padroes": {
             "modo_transcricao": padroes.get("modo_transcricao", DEFAULT_TRANSCRIPTION_MODE),
+            "whisper_model": padroes.get("whisper_model", "auto"),
+            "whisper_device": padroes.get("whisper_device", "auto"),
+            "chat_capture_enabled": bool(padroes.get("chat_capture_enabled", True)),
             "modo_corte": padroes.get(
                 "modo_corte",
                 "automatico" if padroes.get("modo_analise") == "automatico" else "manual",
@@ -1418,6 +1425,16 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 self._handle_ollama_status()
                 return
 
+            if path == "/api/hardware/profile":
+                from hardware_profile import detect_hardware_profile
+                self._send_json(HTTPStatus.OK, detect_hardware_profile())
+                return
+
+            if path == "/api/llamacpp/status":
+                from llama_manager import get_llamacpp_status
+                self._send_json(HTTPStatus.OK, get_llamacpp_status())
+                return
+
             if path == "/api/browse/folder":
                 self._handle_browse_folder()
                 return
@@ -1499,6 +1516,14 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/ollama/install":
                 self._handle_ollama_install()
+                return
+            if path == "/api/llamacpp/setup":
+                self._handle_llamacpp_setup()
+                return
+            if path == "/api/llamacpp/stop":
+                from llama_manager import stop_llama_server
+                stop_llama_server()
+                self._send_json(HTTPStatus.OK, {"ok": True})
                 return
             if path == "/api/logs/clear":
                 clear_logs(str(body.get("channel") or ""))
@@ -1660,9 +1685,28 @@ class StreamAppHandler(BaseHTTPRequestHandler):
         ai_backend = body.get("ai_backend")
         if ai_backend is not None:
             ai_backend_norm = str(ai_backend).strip().lower()
-            if ai_backend_norm in ("desabilitado", "api", "local", "local_custom"):
+            if ai_backend_norm in ("desabilitado", "llamacpp", "api", "local", "local_custom"):
                 target_dict["ai_backend"] = ai_backend_norm
                 append_log("APP", f"{log_prefix}AI backend: {ai_backend_norm}.", channel=channel_safe or None)
+
+        if body.get("whisper_model") is not None:
+            wm = str(body["whisper_model"]).strip()
+            if wm in ("auto", "small", "medium", "large-v3-turbo", "large-v3"):
+                padroes["whisper_model"] = wm
+                append_log("APP", f"Potência Whisper alterada para: {wm}")
+
+        if body.get("whisper_device") is not None:
+            wd = str(body["whisper_device"]).strip().lower()
+            if wd in ("auto", "cuda", "cpu"):
+                padroes["whisper_device"] = wd
+                append_log("APP", f"Dispositivo Whisper alterado para: {wd}")
+
+        if body.get("chat_capture_enabled") is not None:
+            padroes["chat_capture_enabled"] = bool(body["chat_capture_enabled"])
+            append_log(
+                "APP",
+                f"Captura de Chat Twitch: {'Ativada' if padroes['chat_capture_enabled'] else 'Desativada'}",
+            )
 
         for key in ("ai_api_url", "ai_api_key", "ai_modelo", "ai_local_url"):
             if body.get(key) is not None:
@@ -2170,6 +2214,26 @@ class StreamAppHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
 
+    def _handle_llamacpp_setup(self) -> None:
+        def _worker() -> None:
+            try:
+                from llama_manager import (
+                    ensure_llama_server_running,
+                    install_llama_binary,
+                    install_recommended_gguf,
+                )
+
+                log_fn = lambda msg: append_log("LLAMA", msg)
+                install_llama_binary(on_progress=log_fn)
+                install_recommended_gguf(on_progress=log_fn)
+                ensure_llama_server_running(on_progress=log_fn)
+                append_log("LLAMA", "IA Local integrada (llama.cpp) pronta para uso!")
+            except Exception as exc:
+                append_log("LLAMA", f"ERRO no setup llama.cpp: {exc}")
+
+        threading.Thread(target=_worker, daemon=True).start()
+        self._send_json(HTTPStatus.OK, {"ok": True, "message": "Instalação do llama.cpp iniciada em segundo plano. Acompanhe no console."})
+
     def _handle_ollama_status(self) -> None:
         cfg = load_channels_config()
         local_url = str(cfg.get("padroes", {}).get("ai_local_url") or "http://localhost:11434").rstrip("/")
@@ -2355,6 +2419,11 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             AUTO_CLIP.stop()
             AUTO_TRANSCRIBE.stop()
             RECORDER_MGR.stop_all(wait_timeout=8.0)
+            try:
+                from llama_manager import stop_llama_server
+                stop_llama_server()
+            except Exception:
+                pass
             srv = SERVER_REF.get("server")
             if srv is not None:
                 srv.shutdown()

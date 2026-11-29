@@ -933,14 +933,21 @@ details.resumo-box pre {
     <div class="mode-box">
       <label class="side-label" style="padding:0;" for="aiBackendSelect">Auxílio de IA</label>
       <select id="aiBackendSelect">
-        <option value="desabilitado">Sem IA (Áudio + Palavras)</option>
-        <option value="local">Ollama Local (Gemma 3 4B)</option>
+        <option value="desabilitado">Sem IA (Áudio + Palavras + Chat)</option>
+        <option value="llamacpp">IA Local Integrada (llama.cpp - Recomendado)</option>
+        <option value="local">Ollama Local (Alternativo)</option>
         <option value="local_custom">IA Local Custom (LM Studio / vLLM)</option>
         <option value="api">API Externa (OpenAI / OpenRouter / Gemini)</option>
       </select>
       <div id="aiBackendHint" class="mode-hint">Detecção leve sem consumo extra</div>
 
-      <!-- Caixa Ollama -->
+      <!-- Caixa llama.cpp Integrado -->
+      <div id="llamacppControlBox" style="display:none;margin-top:6px;padding-top:6px;border-top:1px dashed var(--hairline);">
+        <div id="llamacppStatusText" style="font-size:10.5px;color:var(--text-dim);margin-bottom:4px;">Verificando IA integrada...</div>
+        <button id="btnSetupLlamaCpp" class="btn btn-sm btn-primary" style="width:100%;font-size:10.5px;padding:4px 6px;">Instalar / Baixar IA Integrada</button>
+      </div>
+
+      <!-- Caixa Ollama (Alternativo) -->
       <div id="ollamaControlBox" style="display:none;margin-top:6px;padding-top:6px;border-top:1px dashed var(--hairline);">
         <div id="ollamaStatusText" style="font-size:10.5px;color:var(--text-dim);margin-bottom:4px;">Verificando Ollama...</div>
         <button id="btnPullGemma" class="btn btn-sm" style="width:100%;font-size:10.5px;padding:4px 6px;">Baixar Gemma 3 (4B)</button>
@@ -1115,8 +1122,40 @@ details.resumo-box pre {
         </div>
       </div>
 
+      <div class="field form-full" style="margin-top:10px;padding:10px;border-radius:6px;background:var(--bg-input);border:1px solid var(--hairline-strong);">
+        <div class="side-label" style="padding:0;font-size:11.5px;margin-bottom:4px;">Hardware Detectado &amp; Perfil de Potência</div>
+        <div id="hardwareProfileBox" style="font-size:11.5px;color:var(--text-dim);line-height:1.45;">Detectando CPU, RAM e GPU...</div>
+      </div>
+
+      <div class="field" style="margin-top:10px;">
+        <label class="side-label" style="padding:0;font-size:11.5px;" for="selectWhisperModel">Potência do Whisper (Transcrição)</label>
+        <select id="selectWhisperModel" style="margin-top:4px;">
+          <option value="auto">Automático (Recomendado)</option>
+          <option value="large-v3-turbo">Turbo (large-v3-turbo — Rápido e Preciso)</option>
+          <option value="large-v3">Máxima Precisão (large-v3 — Pesado)</option>
+          <option value="medium">Equilibrado (medium)</option>
+          <option value="small">Leve / Muito Rápido (small)</option>
+        </select>
+      </div>
+
+      <div class="field" style="margin-top:10px;">
+        <label class="side-label" style="padding:0;font-size:11.5px;" for="selectWhisperDevice">Dispositivo Whisper</label>
+        <select id="selectWhisperDevice" style="margin-top:4px;">
+          <option value="auto">Automático (Detecta GPU/CPU ideal)</option>
+          <option value="cuda">Forçar GPU (CUDA)</option>
+          <option value="cpu">Forçar CPU (int8)</option>
+        </select>
+      </div>
+
+      <div class="field form-full" style="margin-top:8px;">
+        <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-size:12px;color:var(--text);" for="cbChatCaptureEnabled">
+          <span>Capturar e analisar Chat ao vivo (Twitch IRC + detecção de idioma)</span>
+          <input id="cbChatCaptureEnabled" type="checkbox" checked style="width:15px;height:15px;accent-color:var(--accent);cursor:pointer;">
+        </label>
+      </div>
+
       <div class="field form-full" style="margin-top:4px;">
-        <button id="btnSaveClipParams" class="btn btn-primary btn-sm" style="width:100%;">Salvar parâmetros de corte</button>
+        <button id="btnSaveClipParams" class="btn btn-primary btn-sm" style="width:100%;">Salvar parâmetros globais</button>
       </div>
     </div>
 
@@ -1370,7 +1409,8 @@ function renderSidebar() {
     selAi.value = aiBackend;
   }
   if (hintAi) {
-    if (aiBackend === 'local') hintAi.textContent = 'Ollama local (Gemma 3 4B) ativo';
+    if (aiBackend === 'llamacpp') hintAi.textContent = 'llama.cpp integrado ativo (sem precisar do Ollama)';
+    else if (aiBackend === 'local') hintAi.textContent = 'Ollama local (alternativo) ativo';
     else if (aiBackend === 'local_custom') hintAi.textContent = 'IA local personalizada (LM Studio / vLLM)';
     else if (aiBackend === 'api') hintAi.textContent = 'Chamando API externa (OpenAI / Gemini / OpenRouter)';
     else hintAi.textContent = 'Detecção leve sem consumo extra';
@@ -1380,6 +1420,12 @@ function renderSidebar() {
   const cbDelQueue = document.getElementById('sideDeleteBlockAfterClip');
   if (cbDelQueue && document.activeElement !== cbDelQueue) {
     cbDelQueue.checked = chDelQueue;
+  }
+
+  const llamaBox = document.getElementById('llamacppControlBox');
+  if (llamaBox) {
+    llamaBox.style.display = aiBackend === 'llamacpp' ? 'block' : 'none';
+    if (aiBackend === 'llamacpp') checkLlamaCppStatus();
   }
 
   const ollamaBox = document.getElementById('ollamaControlBox');
@@ -1426,6 +1472,29 @@ function renderSidebar() {
   const inputOut = document.getElementById('inputOutputDir');
   if (inputOut && document.activeElement !== inputOut) {
     inputOut.value = data.padroes?.output_dir || '';
+  }
+
+  const selWhModel = document.getElementById('selectWhisperModel');
+  if (selWhModel && document.activeElement !== selWhModel) {
+    selWhModel.value = data.padroes?.whisper_model || 'auto';
+  }
+  const selWhDev = document.getElementById('selectWhisperDevice');
+  if (selWhDev && document.activeElement !== selWhDev) {
+    selWhDev.value = data.padroes?.whisper_device || 'auto';
+  }
+  const cbChat = document.getElementById('cbChatCaptureEnabled');
+  if (cbChat && document.activeElement !== cbChat) {
+    cbChat.checked = data.padroes?.chat_capture_enabled !== false;
+  }
+  const hwBox = document.getElementById('hardwareProfileBox');
+  if (hwBox && data.hardware_profile) {
+    const hw = data.hardware_profile;
+    const gpuTxt = hw.gpu ? `${hw.gpu.name} (${Math.round(hw.gpu.vram_total_mb / 1024)} GB VRAM, CC ${hw.gpu.compute_cap})` : 'Sem GPU NVIDIA';
+    hwBox.innerHTML =
+      `<div><b>Perfil:</b> ${escapeHtml(hw.tier_label || hw.tier)}</div>` +
+      `<div><b>CPU/RAM:</b> ${hw.cpu?.cores || '?'} cores / ${hw.cpu?.threads || '?'} threads · ${hw.ram_total_gb || '?'} GB RAM</div>` +
+      `<div><b>GPU:</b> ${escapeHtml(gpuTxt)}</div>` +
+      `<div><b>Recomendado:</b> Whisper <code>${escapeHtml(hw.recommended?.whisper_model || '')}</code> (${escapeHtml(hw.recommended?.whisper_device || '')}) · IA <code>${escapeHtml(hw.recommended?.llama_model?.label || '')}</code></div>`;
   }
 
   const inputMaxClips = document.getElementById('inputMaxClipsPerBlock');
@@ -2272,6 +2341,43 @@ if (sideDelCb) {
   };
 }
 
+async function checkLlamaCppStatus() {
+  const txt = document.getElementById('llamacppStatusText');
+  const btn = document.getElementById('btnSetupLlamaCpp');
+  if (!txt) return;
+  try {
+    const res = await api('/api/llamacpp/status');
+    const modeTag = res.backend === 'cuda' ? 'GPU CUDA' : 'CPU';
+    if (res.running) {
+      txt.innerHTML = `<span style="color:#4ade80;">● llama.cpp ativo (${escapeHtml(modeTag)})</span><br><span style="font-size:10px;">${escapeHtml(res.model_label || res.model_filename)}</span>`;
+      if (btn) btn.textContent = 'IA Integrada Pronta';
+    } else if (res.installed && res.model_installed) {
+      txt.innerHTML = `<span style="color:#60a5fa;">● Instalado (${escapeHtml(modeTag)})</span> · sobe automático ao analisar`;
+      if (btn) btn.textContent = 'Iniciar IA Integrada';
+    } else {
+      txt.innerHTML = `<span style="color:#fbbf24;">● Não baixado</span> (${escapeHtml(res.model_label || 'GGUF')})`;
+      if (btn) btn.textContent = 'Instalar / Baixar IA Integrada';
+    }
+  } catch (_) {
+    txt.textContent = 'Erro ao verificar llama.cpp.';
+  }
+}
+
+const btnSetupLlama = document.getElementById('btnSetupLlamaCpp');
+if (btnSetupLlama) {
+  btnSetupLlama.onclick = async () => {
+    try {
+      btnSetupLlama.disabled = true;
+      showToast('Iniciando download/instalação do llama.cpp... Veja o console!');
+      await api('/api/llamacpp/setup', { method: 'POST', body: '{}' });
+      setTimeout(() => { checkLlamaCppStatus(); btnSetupLlama.disabled = false; }, 3000);
+    } catch (err) {
+      showToast(err.message);
+      btnSetupLlama.disabled = false;
+    }
+  };
+}
+
 async function checkOllamaStatus() {
   const txt = document.getElementById('ollamaStatusText');
   const btnPull = document.getElementById('btnPullGemma');
@@ -2438,15 +2544,21 @@ document.getElementById('btnOpenOutputDir').onclick = async () => {
 document.getElementById('btnSaveClipParams').onclick = async () => {
   const maxClips = Number(document.getElementById('inputMaxClipsPerBlock')?.value || 5);
   const clipDur = Number(document.getElementById('inputClipDurationSec')?.value || 30);
+  const whisperModel = document.getElementById('selectWhisperModel')?.value || 'auto';
+  const whisperDevice = document.getElementById('selectWhisperDevice')?.value || 'auto';
+  const chatEnabled = !!document.getElementById('cbChatCaptureEnabled')?.checked;
   try {
     await api('/api/settings', {
       method: 'POST',
       body: JSON.stringify({
         max_clips_por_bloco: maxClips,
         duracao_corte_segundos: clipDur,
+        whisper_model: whisperModel,
+        whisper_device: whisperDevice,
+        chat_capture_enabled: chatEnabled,
       }),
     });
-    showToast(`Parâmetros salvos: até ${maxClips} clipes de ${clipDur}s por bloco.`);
+    showToast(`Parâmetros salvos: Whisper=${whisperModel} (${whisperDevice}), ${maxClips} clipes de ${clipDur}s.`);
     await refreshState();
   } catch (err) {
     showToast(err.message);

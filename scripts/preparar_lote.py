@@ -60,9 +60,11 @@ from config import (
     format_mmss,
     format_srt_time,
     list_channel_names,
+    load_channels_config,
     load_manual_markers,
     sanitize_channel_name,
 )
+from hardware_profile import resolve_whisper_settings
 from premiere_xml import probe_video
 
 
@@ -76,25 +78,31 @@ def _limpar_alucinacoes(texto: str) -> str:
     return limpo
 
 
-def _carregar_modelo_whisper(model_name: str):
-    """Carrega faster-whisper em CUDA com fallback seguro de compute_type antes de cair para CPU."""
+def _carregar_modelo_whisper(model_name: str, device_override: str | None = None):
+    """Carrega faster-whisper usando perfil de hardware e fallback seguro para CPU."""
     from faster_whisper import WhisperModel
 
-    if WHISPER_DEVICE == "cuda":
-        candidatos = [WHISPER_COMPUTE_TYPE, "float16", "int8"]
+    padroes = load_channels_config().get("padroes", {})
+    rec_model, rec_device, rec_compute = resolve_whisper_settings(padroes)
+
+    resolved_model = rec_model if (not model_name or model_name == "auto") else model_name
+    resolved_device = (device_override or rec_device or "cpu").lower()
+
+    if resolved_device == "cuda":
+        candidatos = [rec_compute if rec_compute != "auto" else "float16", "float16", "int8"]
         tentados = set()
         for ctype in candidatos:
             if not ctype or ctype in tentados:
                 continue
             tentados.add(ctype)
             try:
-                print(f"Carregando faster-whisper '{model_name}' em CUDA ({ctype})...")
-                return WhisperModel(model_name, device="cuda", compute_type=ctype)
+                print(f"Carregando faster-whisper '{resolved_model}' em CUDA ({ctype})...")
+                return WhisperModel(resolved_model, device="cuda", compute_type=ctype)
             except Exception as err:
                 print(f"[AVISO] Tentativa CUDA ({ctype}) falhou: {err}")
 
-    print(f"Carregando faster-whisper '{model_name}' em CPU (int8)...")
-    return WhisperModel(model_name, device="cpu", compute_type="int8")
+    print(f"Carregando faster-whisper '{resolved_model}' em CPU (int8)...")
+    return WhisperModel(resolved_model, device="cpu", compute_type="int8")
 
 
 def _transcrever_video(
@@ -784,8 +792,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--modelo",
-        default=WHISPER_MODEL,
-        help=f"Modelo do faster-whisper (padrão: {WHISPER_MODEL}).",
+        default="auto",
+        help="Modelo do faster-whisper (ex: auto, small, medium, large-v3-turbo, large-v3).",
     )
     parser.add_argument(
         "--idioma",

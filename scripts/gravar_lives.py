@@ -46,6 +46,7 @@ from config import (
     load_channels_config,
     sanitize_channel_name,
 )
+from chat_capture import TwitchChatRecorder, extract_twitch_channel_login
 
 MIN_VALID_MKV_BYTES = 16 * 1024  # 16 KB
 PRINT_LOCK = threading.Lock()
@@ -331,12 +332,16 @@ class ChannelRecorder:
             self._log(f"Descartando segmento vazio/corrompido ({size} B): {seg_path.name}")
             try:
                 seg_path.unlink(missing_ok=True)
+                seg_path.with_suffix(".chat.jsonl").unlink(missing_ok=True)
             except OSError:
                 pass
             return
 
         dst = self.paths["02_para_processar"] / seg_path.name
         if _move_with_retry(seg_path, dst):
+            chat_src = seg_path.with_suffix(".chat.jsonl")
+            if chat_src.exists():
+                _move_with_retry(chat_src, dst.with_suffix(".chat.jsonl"))
             dur = duration_csv if (duration_csv and duration_csv > 0) else _probe_duration_safe(dst)
             dur_str = format_mmss(dur) if dur is not None else "?:??"
             size_mb = size / (1024 * 1024)
@@ -642,6 +647,23 @@ class ChannelRecorder:
                     pass
             self._log(f"ERRO: {msg}")
             return
+
+        if _is_twitch_url(self.url):
+            try:
+                cfg_all = load_channels_config()
+                chat_enabled = bool(cfg_all.get("padroes", {}).get("chat_capture_enabled", True))
+            except Exception:
+                chat_enabled = True
+            twitch_login = extract_twitch_channel_login(self.url) if chat_enabled else None
+            if twitch_login:
+                chat_rec = TwitchChatRecorder(
+                    channel_login=twitch_login,
+                    get_position_fn=self.get_current_position,
+                    recording_dir=self.paths["01_gravando"],
+                    stop_event=self.stop_event,
+                    on_log=lambda _src, msg: self._log(f"[CHAT] {msg}"),
+                )
+                chat_rec.start()
 
         while not self.stop_event.is_set():
             cycle_produced = False

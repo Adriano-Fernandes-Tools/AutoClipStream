@@ -260,15 +260,23 @@ def format_transcript_with_timestamps(segments: list[dict[str, Any]], max_chars:
     return full
 
 
-def _build_ai_prompt(canal: str, transcript_text: str, context: str = "", jogo: str | None = None) -> str:
+def _build_ai_prompt(
+    canal: str,
+    transcript_text: str,
+    context: str = "",
+    jogo: str | None = None,
+    chat_summary: str = "",
+) -> str:
     guidelines = _load_marketing_guidelines(jogo)
     guide_section = f"\n{guidelines}\n" if guidelines else ""
+    chat_section = f"\nReações do Chat ao vivo ({chat_summary})\n" if chat_summary else ""
     return (
         f"Você é um editor de vídeo especialista em cortes virais de lives de games no TikTok, Reels e Shorts.\n"
         f"Canal: {canal}\n"
         + (f"Jogo/Categoria: {jogo}\n" if jogo else "")
         + (f"Contexto contínuo da transmissão:\n{context}\n" if context else "")
         + guide_section
+        + chat_section
         + f"\nTranscrição com minutagem do bloco de vídeo (início ao fim):\n{transcript_text}\n\n"
         "INSTRUÇÕES DE ANÁLISE:\n"
         "1. Avalie este bloco com base minuciosa no diálogo, reações e falas da transcrição.\n"
@@ -290,10 +298,11 @@ def score_ai_api(
     modelo: str,
     context: str = "",
     jogo: str | None = None,
-    timeout: int = 30,
+    chat_summary: str = "",
+    timeout: int = 45,
 ) -> dict[str, Any]:
-    """Chama endpoint OpenAI-compatible e retorna {'score': int, 'momentos': [...]}."""
-    prompt = _build_ai_prompt(canal, transcript_text, context, jogo=jogo)
+    """Chama endpoint OpenAI-compatible e retorna {'score': int, 'momentos': [...], 'success': bool}."""
+    prompt = _build_ai_prompt(canal, transcript_text, context, jogo=jogo, chat_summary=chat_summary)
     payload = json.dumps({
         "model": modelo or "gpt-4o-mini",
         "messages": [{"role": "user", "content": prompt}],
@@ -315,9 +324,11 @@ def score_ai_api(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         content = data["choices"][0]["message"]["content"]
-        return _parse_ai_response(content)
+        parsed = _parse_ai_response(content)
+        parsed["success"] = bool(parsed.get("score", 0) > 0 or parsed.get("momentos"))
+        return parsed
     except Exception as exc:
-        return {"score": 0, "momentos": [], "error": str(exc)}
+        return {"score": 0, "momentos": [], "error": str(exc), "success": False}
 
 
 def score_ai_ollama(
@@ -510,13 +521,42 @@ def analyze_block(
     text_score = 0.0
     text_peaks: list[dict[str, Any]] = []
     transcript_segs: list[dict[str, Any]] = []
+    transcript_lang = "pt"
 
     if transcript_path and transcript_path.exists():
         try:
             raw = json.loads(transcript_path.read_text(encoding="utf-8"))
-            transcript_segs = raw if isinstance(raw, list) else raw.get("segments", [])
+            if isinstance(raw, dict):
+                transcript_segs = raw.get("segments", [])
+                transcript_lang = str(raw.get("language") or raw.get("idioma") or "pt")
+            else:
+                transcript_segs = raw
             text_score = score_transcript(transcript_segs)
             text_peaks = score_transcript_peaks(transcript_segs)
+        except Exception:
+            pass
+
+    # --- Chat ao vivo (.chat.jsonl) ---
+    chat_score = 0.0
+    chat_peaks: list[dict[str, Any]] = []
+    chat_lang = transcript_lang
+    chat_summary = ""
+    chat_path = video_path.with_suffix(".chat.jsonl")
+    if chat_path.exists():
+        try:
+            from chat_capture import analyze_chat_log
+
+            chat_res = analyze_chat_log(chat_path, fallback_lang=transcript_lang)
+            chat_score = float(chat_res.get("chat_score", 0.0))
+            chat_peaks = chat_res.get("peaks", [])
+            chat_lang = str(chat_res.get("lang") or transcript_lang)
+            if chat_peaks:
+                top_chat = sorted(chat_peaks, key=lambda p: p["score"], reverse=True)[:5]
+                chat_lines = [
+                    f"{format_mmss(p['segundo'])} ({p['msg_count']} msgs): {p['descricao']}"
+                    for p in top_chat
+                ]
+                chat_summary = f"idioma={chat_lang} | picos: " + " ; ".join(chat_lines)
         except Exception:
             pass
 
@@ -526,7 +566,7 @@ def analyze_block(
     resumo_bloco_ai = ""
     estado_atual_ai = ""
 
-    if ai_backend in ("api", "local", "local_custom") and transcript_segs:
+    if ai_backend in ("llamacpp", "api", "local", "local_custom") and transcript_segs:
         transcript_formatted = format_transcript_with_timestamps(transcript_segs)
         context = ""
         try:
@@ -537,7 +577,25 @@ def analyze_block(
         except Exception:
             pass
 
-        if ai_backend == "api":
+        if ai_backend == "llamacpp":
+            try:
+                from llama_manager import ensure_llama_server_running
+
+                llama_api_url = ensure_llama_server_running()
+                result = score_ai_api(
+                    canal=canal,
+                    transcript_text=transcript_formatted,
+                    api_url=llama_api_url,
+                    api_key="llamacpp",
+                    modelo="local-gguf",
+                    context=context,
+                    jogo=jogo,
+                    chat_summary=chat_summary,
+                    timeout=180,
+                )
+            except Exception as exc:
+                result = {"score": None, "momentos": [], "error": str(exc), "success": False}
+        elif ai_backend == "api":
             result = score_ai_api(
                 canal=canal,
                 transcript_text=transcript_formatted,
@@ -546,8 +604,9 @@ def analyze_block(
                 modelo=str(config.get("ai_modelo", "")),
                 context=context,
                 jogo=jogo,
+                chat_summary=chat_summary,
             )
-        else:  # local
+        else:  # local (Ollama)
             result = score_ai_ollama(
                 canal=canal,
                 transcript_text=transcript_formatted,
@@ -569,10 +628,16 @@ def analyze_block(
 
     # --- Score final ponderado ---
     if ai_score is not None:
-        final_score = audio_score * 0.3 + text_score * 0.3 + ai_score * 0.4
+        if chat_score > 0:
+            final_score = audio_score * 0.25 + text_score * 0.25 + chat_score * 0.15 + ai_score * 0.35
+        else:
+            final_score = audio_score * 0.3 + text_score * 0.3 + ai_score * 0.4
     elif text_score > 0:
-        # Transcricao disponivel: peso igual entre audio e texto
-        final_score = audio_score * 0.5 + text_score * 0.5
+        if chat_score > 0:
+            final_score = audio_score * 0.4 + text_score * 0.4 + chat_score * 0.2
+        else:
+            # Transcricao disponivel: peso igual entre audio e texto
+            final_score = audio_score * 0.5 + text_score * 0.5
     else:
         # Sem transcricao: score baseado no audio; se ha picos bons individualmente,
         # eleva o score global para refletir que o video tem momentos clipaveis.
@@ -582,6 +647,8 @@ def analyze_block(
             final_score = max(audio_score, best_peak * 0.75)
         else:
             final_score = audio_score
+        if chat_score > 0:
+            final_score = final_score * 0.75 + chat_score * 0.25
     final_score = round(min(100.0, final_score), 1)
 
     # --- Consolidar momentos ---
@@ -619,6 +686,17 @@ def analyze_block(
             "tipo": "ai",
             "descricao": str(m.get("descricao", "")),
         })
+
+    for cp in chat_peaks:
+        if cp["score"] >= 50:
+            snippet = _extract_transcript_snippet(transcript_segs, float(cp["segundo"]))
+            desc = snippet if snippet else str(cp.get("descricao") or "pico_chat")
+            momentos.append({
+                "segundo": cp["segundo"],
+                "score": cp["score"],
+                "tipo": "chat_peak",
+                "descricao": desc[:100],
+            })
 
     # --- Plugins (OCR na tela, Gemma Vision, etc) ---
     try:
@@ -660,6 +738,8 @@ def analyze_block(
         "score": final_score,
         "audio_score": audio_score,
         "text_score": text_score,
+        "chat_score": chat_score,
+        "chat_lang": chat_lang,
         "ai_score": ai_score,
         "resumo_bloco": resumo_bloco_ai,
         "estado_atual": estado_atual_ai,

@@ -116,8 +116,9 @@ DEFAULT_ANALYSIS_MODE = "blocos"
 DEFAULT_MODO_CORTE = "automatico"
 DEFAULT_MODO_LOTE = "manual"
 
-# Backend de AI: "desabilitado", "api" (OpenAI-compatible) ou "local" (Ollama)
+# Backend de AI: "desabilitado", "llamacpp" (integrado), "local" (Ollama) ou "api" (OpenAI-compatible)
 DEFAULT_AI_BACKEND = "desabilitado"
+DEFAULT_CHAT_CAPTURE_ENABLED = True
 
 # Score mínimo (0-100) para gerar um marcador automático
 DEFAULT_AUTO_CLIP_SCORE = 65
@@ -142,9 +143,9 @@ IMPACT_KEYWORDS_RE = re.compile(
 # TRANSCRIÇÃO (FASTER-WHISPER) — BASEADO EM transcricao_whisper_v4.py
 # ==============================================================================
 
-WHISPER_MODEL = "large-v3"
-WHISPER_DEVICE = "cuda"
-WHISPER_COMPUTE_TYPE = "float16"
+WHISPER_MODEL = "large-v3-turbo"
+WHISPER_DEVICE = "auto"
+WHISPER_COMPUTE_TYPE = "auto"
 WHISPER_BEAM_SIZE = 5
 WHISPER_LANGUAGE: str | None = "pt"
 VAD_ENABLED = True
