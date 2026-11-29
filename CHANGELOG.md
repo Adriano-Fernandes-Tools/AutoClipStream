@@ -1,5 +1,10 @@
 # Changelog
 
+## Versao 1.0.1
+- Fallback automatico via paginas publicas do GitHub em `llama_manager.py` e `update_manager.py` para evitar bloqueio `HTTP 403` (rate limit) da API REST.
+- Correcao do carregamento de plugins em builds empacotados e execucao silenciosa do OCR do Windows sem janela de console.
+- Fallback Win32 garantido no seletor de pastas caso o `tkinter` falhe.
+
 ## Versao 1.0.0
 - Empacotamento standalone para Windows sem dependencia previa de Python ou FFmpeg.
 - Instalador Windows (Inno Setup) com escolha de diretorio, atalho na Area de Trabalho e inicializacao opcional com o sistema.
