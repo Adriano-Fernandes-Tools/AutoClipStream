@@ -30,15 +30,13 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from config import (
-    CANAIS_DIR,
-    FFMPEG_BIN,
-    FFPROBE_BIN,
     IMPACT_KEYWORDS_RE,
     MARKETING_DIR,
     SUBPROCESS_FLAGS,
     VIDEO_EXTENSIONS,
     ensure_channel_structure,
     format_mmss,
+    get_ffmpeg_bin,
     load_channels_config,
     sanitize_channel_name,
 )
@@ -56,7 +54,7 @@ def score_audio(video_path: Path) -> float:
     Referência: live calma ≈ -24 LUFS, momento épico ≈ -12 LUFS.
     """
     cmd = [
-        FFMPEG_BIN,
+        get_ffmpeg_bin(),
         "-hide_banner",
         "-i", str(video_path),
         "-af", "loudnorm=print_format=json",
@@ -94,7 +92,7 @@ def score_audio_peaks(video_path: Path, segment_seconds: int = 10) -> list[dict[
     com score acima de 50 — útil para localizar o momento exato dentro do bloco.
     """
     cmd = [
-        FFMPEG_BIN,
+        get_ffmpeg_bin(),
         "-hide_banner",
         "-i", str(video_path),
         "-af", f"astats=metadata=1:reset={segment_seconds},ametadata=print:key=lavfi.astats.Overall.RMS_level",

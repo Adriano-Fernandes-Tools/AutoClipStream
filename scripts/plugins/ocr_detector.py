@@ -82,6 +82,7 @@ try {{
 }} catch {{}}
 """
         try:
+            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             res = subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
                 capture_output=True,
@@ -89,6 +90,7 @@ try {{
                 encoding="utf-8",
                 errors="replace",
                 timeout=10,
+                creationflags=creation_flags,
             )
             return res.stdout.strip()
         except Exception:

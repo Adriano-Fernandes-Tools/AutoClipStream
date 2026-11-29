@@ -1,0 +1,106 @@
+name: Release Windows Installer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build executable and installer
+        shell: pwsh
+        run: .\build_installer.ps1
+
+      - name: Package portable build
+        shell: pwsh
+        run: |
+          New-Item -ItemType File -Path "dist\AutoClipStream\portable.marker" -Force | Out-Null
+          Compress-Archive -Path "dist\AutoClipStream\*" -DestinationPath "dist\AutoClipStream-Portable.zip" -Force
+
+      - name: Publish Release (Branch main -> version tag and rolling latest)
+        if: startsWith(github.ref, 'refs/heads/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = (python -c "import sys; sys.path.insert(0, 'scripts'); import version; print(version.APP_VERSION)").Trim()
+          $vTag = "v$ver"
+
+          $cl = Get-Content CHANGELOG.md -Raw
+          $regex = "(?ms)^##\s+Versao\s+" + [regex]::Escape($ver) + "\b(.*?)(?=^##\s+Versao|\Z)"
+          if ($cl -match $regex) {
+            $notes = $matches[0].Trim()
+          } else {
+            $notes = "AutoClipStream $vTag"
+          }
+          [System.IO.File]::WriteAllText("RELEASE_NOTES.md", $notes, [System.Text.Encoding]::UTF8)
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f latest $env:GITHUB_SHA
+          git push -f origin latest
+
+          if (gh release view $vTag 2>$null) {
+            gh release upload $vTag "dist/AutoClipStream-Setup.exe" "dist/AutoClipStream-Portable.zip" --clobber
+          } else {
+            gh release create $vTag "dist/AutoClipStream-Setup.exe" "dist/AutoClipStream-Portable.zip" --title "AutoClipStream $vTag" --notes-file RELEASE_NOTES.md --target $env:GITHUB_SHA
+          }
+
+          if (gh release view latest 2>$null) {
+            gh release edit latest --title "AutoClipStream ($vTag)" --notes-file RELEASE_NOTES.md
+            gh release upload latest "dist/AutoClipStream-Setup.exe" "dist/AutoClipStream-Portable.zip" --clobber
+          } else {
+            gh release create latest "dist/AutoClipStream-Setup.exe" "dist/AutoClipStream-Portable.zip" --title "AutoClipStream ($vTag)" --notes-file RELEASE_NOTES.md
+          }
+
+      - name: Publish Release (Version Tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $tagVer = $tag.TrimStart('v')
+          $cl = Get-Content CHANGELOG.md -Raw
+          $regex = "(?ms)^##\s+Versao\s+" + [regex]::Escape($tagVer) + "\b(.*?)(?=^##\s+Versao|\Z)"
+          if ($cl -match $regex) {
+            $notes = $matches[0].Trim()
+          } else {
+            $notes = "AutoClipStream $tag"
+          }
+          [System.IO.File]::WriteAllText("RELEASE_NOTES.md", $notes, [System.Text.Encoding]::UTF8)
+
+          if (gh release view $tag 2>$null) {
+            gh release upload $tag "dist/AutoClipStream-Setup.exe" "dist/AutoClipStream-Portable.zip" --clobber
+          } else {
+            gh release create $tag "dist/AutoClipStream-Setup.exe" "dist/AutoClipStream-Portable.zip" --title "AutoClipStream $tag" --notes-file RELEASE_NOTES.md --verify-tag
+          }

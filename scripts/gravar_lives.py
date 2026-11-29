@@ -33,16 +33,15 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
+import config as _cfg
 from config import (
     DEFAULT_QUALITY,
     DEFAULT_RECONNECT_SECONDS,
     DEFAULT_SEGMENT_MINUTES,
-    FFMPEG_BIN,
-    FFPROBE_BIN,
     SUBPROCESS_FLAGS,
+    build_module_command,
     ensure_channel_structure,
     format_mmss,
-    get_python_console_exe,
     load_channels_config,
     sanitize_channel_name,
 )
@@ -65,7 +64,7 @@ def _find_tool_cmd(binary_name: str, python_module: str) -> list[str] | None:
     if exe:
         return [exe]
     if importlib.util.find_spec(python_module) is not None:
-        return [get_python_console_exe(), "-m", python_module]
+        return build_module_command(python_module)
     return None
 
 
@@ -94,7 +93,7 @@ def _probe_duration_safe(video_path: Path) -> float | None:
     try:
         res = subprocess.run(
             [
-                FFPROBE_BIN,
+                _cfg.FFPROBE_BIN,
                 "-v",
                 "error",
                 "-show_entries",
@@ -453,7 +452,7 @@ class ChannelRecorder:
 
         capture_cmd = _build_capture_cmd(engine, self.url, self.quality, self.cookies_file)
         ffmpeg_cmd = [
-            FFMPEG_BIN,
+            _cfg.FFMPEG_BIN,
             "-hide_banner",
             "-loglevel",
             "warning",

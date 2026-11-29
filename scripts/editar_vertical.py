@@ -34,7 +34,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 from config import (
     ALUCINACOES_RE,
-    FFMPEG_BIN,
     FILTRAR_ALUCINACOES,
     SUBPROCESS_FLAGS,
     VAD_ENABLED,
@@ -48,6 +47,7 @@ from config import (
     WHISPER_LANGUAGE,
     WHISPER_MODEL,
     clamp_whisper_word_span,
+    get_ffmpeg_bin,
 )
 from premiere_xml import probe_video
 
@@ -429,7 +429,7 @@ def transcribe_clip_words(
 
     wav_path = temp_dir / "clip_audio.wav"
     cmd = [
-        FFMPEG_BIN,
+        get_ffmpeg_bin(),
         "-hide_banner",
         "-loglevel",
         "error",
@@ -606,7 +606,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 def build_loudnorm_filter(video_path: Path, in_seg: float, duration: float) -> str:
     """Executa passe de medição e retorna filtro loudnorm linear para -14 LUFS."""
     cmd = [
-        FFMPEG_BIN,
+        get_ffmpeg_bin(),
         "-hide_banner",
         "-y",
         "-ss",
@@ -871,7 +871,7 @@ def render_vertical_clip(
                 else ["-an"]
             )
             cmd = [
-                FFMPEG_BIN,
+                get_ffmpeg_bin(),
                 "-hide_banner",
                 "-loglevel",
                 "error",

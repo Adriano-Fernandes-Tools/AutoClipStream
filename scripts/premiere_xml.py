@@ -23,7 +23,7 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
-from config import FFPROBE_BIN, MARKER_TYPES, SUBPROCESS_FLAGS
+from config import MARKER_TYPES, SUBPROCESS_FLAGS, get_ffprobe_bin
 
 TICKS_POR_SEGUNDO = 254_016_000_000
 
@@ -100,7 +100,7 @@ def _parse_duration_tag(tags: dict[str, Any] | None) -> float | None:
 def probe_video(video_path: Path) -> dict[str, Any]:
     """Lê dimensões, faixas de áudio, duração e taxa de quadros via ffprobe."""
     cmd = [
-        FFPROBE_BIN,
+        get_ffprobe_bin(),
         "-v",
         "error",
         "-show_streams",

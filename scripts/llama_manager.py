@@ -21,11 +21,11 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
-from config import PROJECT_ROOT, SUBPROCESS_FLAGS
+from config import BIN_DIR, MODELS_DIR, SUBPROCESS_FLAGS, download_file_atomic
 from hardware_profile import detect_hardware_profile
 
-LLAMA_BIN_DIR = PROJECT_ROOT / "bin" / "llama"
-LLAMA_MODELS_DIR = PROJECT_ROOT / "models" / "gguf"
+LLAMA_BIN_DIR = BIN_DIR / "llama"
+LLAMA_MODELS_DIR = MODELS_DIR / "gguf"
 LLAMA_SERVER_PORT = 8081
 LLAMA_SERVER_URL = f"http://127.0.0.1:{LLAMA_SERVER_PORT}"
 LLAMA_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
@@ -128,37 +128,13 @@ def _download_file(
     on_percent: Callable[[int, str], None] | None = None,
 ) -> Path:
     """Faz download atômico (.part -> final) reportando progresso percentual."""
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
-    req = urllib.request.Request(
+    return download_file_atomic(
         url,
-        headers={"User-Agent": "AutoClipStream/1.0"},
+        dest_path,
+        label,
+        on_progress=on_progress,
+        on_percent=on_percent,
     )
-    last_log_pct = -10
-    last_ui_pct = -1
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        total = int(resp.headers.get("Content-Length") or 0)
-        downloaded = 0
-        with tmp_path.open("wb") as fp:
-            while True:
-                chunk = resp.read(1024 * 512)
-                if not chunk:
-                    break
-                fp.write(chunk)
-                downloaded += len(chunk)
-                if total > 0:
-                    pct = int((downloaded * 100) / total)
-                    mb_done = downloaded / (1024 * 1024)
-                    mb_tot = total / (1024 * 1024)
-                    msg = f"Baixando {label}: {pct}% ({mb_done:.1f}/{mb_tot:.1f} MB)"
-                    if on_percent and pct >= last_ui_pct + 1:
-                        last_ui_pct = pct
-                        on_percent(pct, msg)
-                    if on_progress and pct >= last_log_pct + 10:
-                        last_log_pct = pct
-                        on_progress(msg)
-    os.replace(str(tmp_path), str(dest_path))
-    return dest_path
 
 
 def _pick_llama_release_assets(assets: list[dict[str, Any]], use_cuda: bool) -> list[dict[str, Any]]:

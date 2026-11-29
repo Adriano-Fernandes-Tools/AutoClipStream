@@ -34,8 +34,6 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from config import (
     ALUCINACOES_RE,
-    CANAIS_DIR,
-    FFMPEG_BIN,
     FILTRAR_ALUCINACOES,
     FRAME_INTERVAL_SECONDS,
     GRID_COLS,
@@ -61,6 +59,8 @@ from config import (
     format_hms,
     format_mmss,
     format_srt_time,
+    get_canais_dir,
+    get_ffmpeg_bin,
     list_channel_names,
     load_channels_config,
     load_manual_markers,
@@ -193,7 +193,7 @@ def _extrair_grades_frames(
     vf = ",".join(vf_parts)
 
     def _run_ffmpeg(use_skip_nokey: bool) -> subprocess.CompletedProcess[str]:
-        cmd = [FFMPEG_BIN, "-hide_banner", "-loglevel", "error", "-y"]
+        cmd = [get_ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y"]
         if use_skip_nokey:
             cmd.extend(["-skip_frame", "nokey"])
         cmd.extend(
@@ -776,8 +776,9 @@ def preparar_canal(
 
 def _canais_com_pendencias() -> list[str]:
     pendentes: list[str] = []
+    base = get_canais_dir()
     for name in list_channel_names():
-        dir_entrada = CANAIS_DIR / name / "02_para_processar"
+        dir_entrada = base / name / "02_para_processar"
         if not dir_entrada.exists():
             continue
         has_video = any(

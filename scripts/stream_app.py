@@ -17,10 +17,14 @@ from __future__ import annotations
 import argparse
 import atexit
 import collections
+import ctypes
 import errno
+import importlib
 import json
 import logging
+import multiprocessing
 import os
+import runpy
 import shutil
 import signal
 import socket
@@ -43,7 +47,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from config import (
     CANAIS_CONFIG_FILE,
-    CANAIS_DIR,
+    DATA_ROOT,
     DEFAULT_ANALYSIS_MODE,
     DEFAULT_AI_BACKEND,
     DEFAULT_AUTO_CLIP_SCORE,
@@ -52,17 +56,18 @@ from config import (
     DEFAULT_RECONNECT_SECONDS,
     DEFAULT_SEGMENT_MINUTES,
     DEFAULT_TRANSCRIPTION_MODE,
+    IS_FROZEN,
     PRE_TRANSCRICOES_DIRNAME,
     PROJECT_ROOT,
     SCRIPTS_DIR,
     SUBPROCESS_FLAGS,
     VIDEO_EXTENSIONS,
+    build_script_command,
     detect_stream_category,
     ensure_channel_structure,
     format_mmss,
     gerar_srt_trecho,
     get_canais_dir,
-    get_python_console_exe,
     list_channel_names,
     load_channels_config,
     load_manual_markers,
@@ -70,6 +75,20 @@ from config import (
     save_manual_markers,
 )
 from gravar_lives import ChannelRecorder
+from tray_manager import TrayManager
+from version import APP_NAME, APP_VERSION
+
+WORKER_MODULES = frozenset(
+    {
+        "preparar_lote",
+        "finalizar_lote",
+        "cortar_marcadores",
+        "editar_vertical",
+        "auto_clip",
+        "gravar_lives",
+    }
+)
+ALLOWED_SUBPROCESS_MODULES = frozenset({"streamlink", "yt_dlp"})
 
 HOST = "127.0.0.1"
 PORT = 8795
@@ -380,8 +399,12 @@ class JobManager:
         script_name: str,
         script_args: list[str],
     ) -> tuple[bool, str]:
+        stem = script_name[:-3] if script_name.endswith(".py") else script_name
         script_path = SCRIPTS_DIR / script_name
-        if not script_path.exists():
+        if IS_FROZEN:
+            if stem not in WORKER_MODULES:
+                return False, f"Worker desconhecido: {stem}"
+        elif not script_path.exists():
             return False, f"Script não encontrado: {script_path}"
 
         with self._lock:
@@ -400,7 +423,7 @@ class JobManager:
                 "last_exit_code": None,
             }
 
-        cmd = [get_python_console_exe(), "-u", str(script_path), *script_args]
+        cmd = build_script_command(script_name, *script_args)
         t = threading.Thread(
             target=self._run_worker,
             args=(kind, channel, cmd),
@@ -424,7 +447,7 @@ class JobManager:
         try:
             proc = subprocess.Popen(
                 cmd,
-                cwd=str(PROJECT_ROOT),
+                cwd=str(DATA_ROOT),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -473,7 +496,8 @@ ANALYZE_CANCEL_EVENTS: dict[str, threading.Event] = {}
 
 def _list_untranscribed_queue_files(cfg: dict[str, Any] | None = None) -> list[Path]:
     """Lista blocos fechados em canais/*/02_para_processar/ sem pré-transcrição, respeitando config de cada canal."""
-    if not CANAIS_DIR.exists():
+    canais_base = get_canais_dir()
+    if not canais_base.exists():
         return []
     if cfg is None:
         cfg = load_channels_config()
@@ -485,7 +509,7 @@ def _list_untranscribed_queue_files(cfg: dict[str, Any] | None = None) -> list[P
     }
     agora = time.time()
     pendentes: list[Path] = []
-    for channel_dir in sorted(CANAIS_DIR.iterdir()):
+    for channel_dir in sorted(canais_base.iterdir()):
         if not channel_dir.is_dir() or channel_dir.name.startswith("."):
             continue
         c_entry = canais_dict.get(channel_dir.name, {})
@@ -1230,10 +1254,14 @@ def build_state_payload() -> dict[str, Any]:
     from hardware_profile import detect_hardware_profile
 
     return {
+        "app_version": APP_VERSION,
+        "is_frozen": IS_FROZEN,
+        "data_root": str(DATA_ROOT),
         "project_root": str(PROJECT_ROOT),
         "diretorio_canais_efetivo": str(get_canais_dir()),
         "hardware_profile": detect_hardware_profile(),
         "padroes": {
+            "setup_complete": bool(padroes.get("setup_complete", False)),
             "modo_transcricao": padroes.get("modo_transcricao", DEFAULT_TRANSCRIPTION_MODE),
             "whisper_model": padroes.get("whisper_model", "auto"),
             "whisper_device": padroes.get("whisper_device", "auto"),
@@ -1288,9 +1316,25 @@ def _find_channel_entry(name: str) -> tuple[dict[str, Any] | None, dict[str, Any
 
 def _validate_safe_project_path(raw_path: str) -> Path:
     candidate = Path(raw_path).resolve()
-    root_resolved = PROJECT_ROOT.resolve()
-    if not candidate.is_relative_to(root_resolved):
-        raise PermissionError("Acesso fora da pasta do projeto não é permitido.")
+    allowed_roots: list[Path] = [
+        DATA_ROOT.resolve(),
+        PROJECT_ROOT.resolve(),
+        get_canais_dir().resolve(),
+    ]
+    try:
+        cfg = load_channels_config()
+        pad = cfg.get("padroes", {})
+        for extra in (pad.get("diretorio_canais"), pad.get("output_dir")):
+            if extra and str(extra).strip():
+                allowed_roots.append(Path(str(extra).strip()).resolve())
+        for ch in cfg.get("canais", []):
+            if isinstance(ch, dict) and ch.get("output_dir"):
+                allowed_roots.append(Path(str(ch["output_dir"]).strip()).resolve())
+    except Exception:
+        pass
+
+    if not any(candidate == root or candidate.is_relative_to(root) for root in allowed_roots):
+        raise PermissionError("Acesso fora das pastas autorizadas da aplicação não é permitido.")
     return candidate
 
 
@@ -1435,6 +1479,37 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, get_llamacpp_status())
                 return
 
+            if path == "/api/env/status":
+                from env_manager import get_environment_status
+
+                cfg = load_channels_config()
+                pad = cfg.get("padroes", {})
+                status_payload = get_environment_status()
+                status_payload["setup_complete"] = bool(pad.get("setup_complete", False))
+                real_channels = [
+                    c for c in cfg.get("canais", [])
+                    if isinstance(c, dict)
+                    and str(c.get("url") or "").strip()
+                    and "EXEMPLO" not in str(c.get("url") or "").upper()
+                ]
+                status_payload["has_channels"] = len(real_channels) > 0
+                self._send_json(HTTPStatus.OK, status_payload)
+                return
+
+            if path == "/api/update/check":
+                from update_manager import check_for_update
+
+                qs = urllib.parse.parse_qs(parsed.query)
+                force = (qs.get("force") or [""])[0] in ("1", "true", "yes")
+                self._send_json(HTTPStatus.OK, check_for_update(force=force))
+                return
+
+            if path == "/api/update/status":
+                from update_manager import get_update_status
+
+                self._send_json(HTTPStatus.OK, get_update_status())
+                return
+
             if path == "/api/browse/folder":
                 self._handle_browse_folder()
                 return
@@ -1524,6 +1599,23 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 from llama_manager import stop_llama_server
                 stop_llama_server()
                 self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+            if path == "/api/env/ffmpeg-install":
+                from env_manager import start_ffmpeg_install_async
+
+                started = start_ffmpeg_install_async(on_progress=lambda m: append_log("ENV", m))
+                self._send_json(HTTPStatus.OK, {"ok": True, "started": started})
+                return
+            if path == "/api/update/apply":
+                from update_manager import start_update_async
+
+                dl_url = str(body.get("download_url") or "").strip()
+                started = start_update_async(
+                    download_url=dl_url,
+                    on_progress=lambda m: append_log("UPDATE", m),
+                    on_shutdown=lambda: _perform_full_shutdown(delay=0.6),
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True, "started": started})
                 return
             if path == "/api/logs/clear":
                 clear_logs(str(body.get("channel") or ""))
@@ -1770,6 +1862,9 @@ class StreamAppHandler(BaseHTTPRequestHandler):
         if body.get("qualidade") is not None:
             target_dict["qualidade"] = str(body["qualidade"]).strip() or DEFAULT_QUALITY
 
+        if body.get("setup_complete") is not None:
+            padroes["setup_complete"] = bool(body["setup_complete"])
+
         _save_channels_config(cfg)
         self._send_json(HTTPStatus.OK, {"ok": True, "target": channel_safe or "padroes"})
 
@@ -1814,8 +1909,44 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 root.destroy()
                 if selected:
                     result_path[0] = str(Path(selected).resolve())
+                    return
+            except ImportError:
+                pass
             except Exception as exc:
-                append_log("APP", f"Erro no seletor de pasta: {exc}")
+                append_log("APP", f"Erro no seletor tkinter de pasta (usando fallback Win32): {exc}")
+
+            # Pure-Win32 fallback when tkinter is absent in minimal builds
+            try:
+                from ctypes import wintypes
+
+                class BROWSEINFOW(ctypes.Structure):
+                    _fields_ = [
+                        ("hwndOwner", wintypes.HWND),
+                        ("pidlRoot", ctypes.c_void_p),
+                        ("pszDisplayName", wintypes.LPWSTR),
+                        ("lpszTitle", wintypes.LPCWSTR),
+                        ("ulFlags", wintypes.UINT),
+                        ("lpfn", ctypes.c_void_p),
+                        ("lParam", wintypes.LPARAM),
+                        ("iImage", ctypes.c_int),
+                    ]
+
+                shell32 = ctypes.windll.shell32
+                ole32 = ctypes.windll.ole32
+                ole32.CoInitialize(None)
+                buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+                bi = BROWSEINFOW()
+                bi.pszDisplayName = ctypes.cast(buf, wintypes.LPWSTR)
+                bi.lpszTitle = "Selecione a pasta"
+                bi.ulFlags = 0x0041  # BIF_NEWDIALOGSTYLE | BIF_RETURNONLYFSDIRS
+                pidl = shell32.SHBrowseForFolderW(ctypes.byref(bi))
+                if pidl:
+                    path_buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+                    if shell32.SHGetPathFromIDListW(pidl, path_buf):
+                        result_path[0] = str(Path(path_buf.value).resolve())
+                    ole32.CoTaskMemFree(pidl)
+            except Exception as exc:
+                append_log("APP", f"Erro no seletor de pasta Win32: {exc}")
 
         t = threading.Thread(target=_ask, daemon=True)
         t.start()
@@ -2192,7 +2323,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 else:
                     target = paths["root"]
             else:
-                target = PROJECT_ROOT
+                target = DATA_ROOT
         else:
             target = Path(raw_path)
 
@@ -2404,22 +2535,36 @@ class StreamAppHandler(BaseHTTPRequestHandler):
 
     def _handle_shutdown(self) -> None:
         self._send_json(HTTPStatus.OK, {"ok": True, "message": "Encerrando servidor..."})
+        _perform_full_shutdown(delay=0.25)
 
-        def _stop_async() -> None:
-            time.sleep(0.25)
-            AUTO_CLIP.stop()
-            AUTO_TRANSCRIBE.stop()
-            RECORDER_MGR.stop_all(wait_timeout=8.0)
+
+def _perform_full_shutdown(*, delay: float = 0.0) -> None:
+    """Stops background watchers, recorders, llama server, tray icon, and HTTP server."""
+    def _stop_async() -> None:
+        if delay > 0:
+            time.sleep(delay)
+        AUTO_CLIP.stop()
+        AUTO_TRANSCRIBE.stop()
+        RECORDER_MGR.stop_all(wait_timeout=8.0)
+        try:
+            from llama_manager import stop_llama_server
+            stop_llama_server()
+        except Exception:
+            pass
+        tray = SERVER_REF.get("tray")
+        if tray is not None:
             try:
-                from llama_manager import stop_llama_server
-                stop_llama_server()
+                tray.stop()
             except Exception:
                 pass
-            srv = SERVER_REF.get("server")
-            if srv is not None:
+        srv = SERVER_REF.get("server")
+        if srv is not None:
+            try:
                 srv.shutdown()
+            except Exception:
+                pass
 
-        threading.Thread(target=_stop_async, daemon=True).start()
+    threading.Thread(target=_stop_async, daemon=True, name="app-shutdown").start()
 
 
 def _wait_for_server(host: str, port: int, timeout: float = 15.0) -> bool:
@@ -2437,11 +2582,13 @@ def _wait_for_server(host: str, port: int, timeout: float = 15.0) -> bool:
 def _launch_edge_and_watch(host: str, port: int) -> None:
     """Abre o aplicativo em modo Edge --app ou no navegador padrão."""
     _wait_for_server(host, port)
+    local_app = os.environ.get("LOCALAPPDATA") or ""
     edge_paths = [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        str(Path(local_app) / "Microsoft" / "Edge" / "Application" / "msedge.exe") if local_app else "",
     ]
-    edge_exe = next((p for p in edge_paths if Path(p).exists()), None)
+    edge_exe = next((p for p in edge_paths if p and Path(p).exists()), None)
     url = f"http://{host}:{port}"
     if edge_exe:
         cmd = [edge_exe, f"--app={url}", "--window-size=1240,780"]
@@ -2454,16 +2601,94 @@ def _launch_edge_and_watch(host: str, port: int) -> None:
         append_log("APP", f"Aviso ao abrir aplicativo no navegador: {exc}")
 
 
+def _check_update_from_tray(tray: TrayManager, host: str, port: int) -> None:
+    """Triggered from tray menu: checks updates and displays a balloon toast."""
+    try:
+        from update_manager import check_for_update
+
+        res = check_for_update(force=True)
+        if not res.get("ok"):
+            tray.show_balloon(APP_NAME, f"Erro ao verificar atualizações: {res.get('error', '')}", is_error=True)
+            return
+        if res.get("has_update"):
+            msg = f"Nova versão {res.get('remote_version')} disponível! Abrindo o painel..."
+            tray.show_balloon(APP_NAME, msg)
+            append_log("UPDATE", msg)
+            _launch_edge_and_watch(host, port)
+        else:
+            tray.show_balloon(APP_NAME, f"Você já está na versão mais recente ({res.get('current_version')}).")
+    except Exception as exc:
+        tray.show_balloon(APP_NAME, f"Erro ao verificar atualizações: {exc}", is_error=True)
+
+
+def _create_single_instance_mutex() -> int:
+    """Creates a named Windows mutex so the installer can detect active instances."""
+    if sys.platform != "win32":
+        return 0
+    try:
+        return int(ctypes.windll.kernel32.CreateMutexW(None, False, "AutoClipStreamRunningMutex") or 0)
+    except Exception:
+        return 0
+
+
+def _configure_utf8_stdio() -> None:
+    """Ensures text workers and server logs emit UTF-8 instead of cp1252 on Windows."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _dispatch_worker_or_module(argv: list[str]) -> int | None:
+    """Executes internal workers or modules when invoked in frozen --worker/--module mode."""
+    if len(argv) >= 2 and argv[0] == "--worker":
+        _configure_utf8_stdio()
+        stem = argv[1]
+        if stem not in WORKER_MODULES:
+            print(f"[ERROR] Unknown worker: {stem}", file=sys.stderr)
+            return 2
+        sys.argv = [f"{stem}.py", *argv[2:]]
+        mod = importlib.import_module(stem)
+        ret = mod.main()
+        return int(ret or 0)
+
+    if len(argv) >= 2 and argv[0] == "--module":
+        mod_name = argv[1]
+        if mod_name not in ALLOWED_SUBPROCESS_MODULES:
+            print(f"[ERROR] Unknown module: {mod_name}", file=sys.stderr)
+            return 2
+        sys.argv = [mod_name, *argv[2:]]
+        try:
+            runpy.run_module(mod_name, run_name="__main__")
+            return 0
+        except SystemExit as exc:
+            code = exc.code
+            return int(code) if isinstance(code, int) else (0 if code is None else 1)
+
+    return None
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Servidor local do Stream-clipping App.")
     parser.add_argument("--host", default=HOST, help=f"Endereço (padrão: {HOST}).")
     parser.add_argument("--port", type=int, default=PORT, help=f"Porta HTTP (padrão: {PORT}).")
-    parser.add_argument("--open-app", action="store_true", help="Abre no Microsoft Edge e monitora seu fechamento.")
+    parser.add_argument("--open-app", action="store_true", help="Abre no Microsoft Edge ao iniciar.")
+    parser.add_argument("--tray-only", action="store_true", help="Inicia apenas na bandeja sem abrir janela.")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
+    multiprocessing.freeze_support()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    dispatched = _dispatch_worker_or_module(raw_argv)
+    if dispatched is not None:
+        return dispatched
+
+    args = parse_args(raw_argv)
+    _configure_utf8_stdio()
+    _mutex_handle = _create_single_instance_mutex()
 
     class _LocalServer(ThreadingHTTPServer):
         allow_reuse_address = False
@@ -2472,20 +2697,49 @@ def main(argv: list[str] | None = None) -> int:
         server = _LocalServer((args.host, args.port), StreamAppHandler)
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048:
-            print(f"Stream-clipping App já está rodando em http://{args.host}:{args.port}/")
-            if args.open_app:
+            print(f"AutoClipStream v{APP_VERSION} já está rodando em http://{args.host}:{args.port}/")
+            if args.open_app or IS_FROZEN:
                 _launch_edge_and_watch(args.host, args.port)
             return 0
         raise
 
     SERVER_REF["server"] = server
+    tray = TrayManager(
+        on_open=lambda: _launch_edge_and_watch(args.host, args.port),
+        on_open_folder=lambda: (get_canais_dir().mkdir(parents=True, exist_ok=True), os.startfile(str(get_canais_dir()))),
+        on_check_update=lambda: _check_update_from_tray(tray, args.host, args.port),
+        on_exit=lambda: _perform_full_shutdown(),
+        get_status_text=lambda: (
+            f"{APP_NAME} v{APP_VERSION} • {RECORDER_MGR.active_count()} gravando"
+            if RECORDER_MGR.active_count() > 0
+            else f"{APP_NAME} v{APP_VERSION} • Ocioso"
+        ),
+    )
+    SERVER_REF["tray"] = tray
+    tray.start()
+
+    tray_stop_ev = threading.Event()
+
+    def _tray_tooltip_loop() -> None:
+        while not tray_stop_ev.wait(4.0):
+            cnt = RECORDER_MGR.active_count()
+            tip = (
+                f"{APP_NAME} v{APP_VERSION} — {cnt} canal(is) gravando"
+                if cnt > 0
+                else f"{APP_NAME} v{APP_VERSION} — Servidor ativo"
+            )
+            tray.update_tooltip(tip)
+
+    threading.Thread(target=_tray_tooltip_loop, daemon=True, name="tray-tooltip").start()
+
+    atexit.register(tray.stop)
     atexit.register(AUTO_CLIP.stop)
     atexit.register(AUTO_TRANSCRIBE.stop)
     atexit.register(RECORDER_MGR.stop_all, 6.0)
     AUTO_TRANSCRIBE.start()
     AUTO_CLIP.start()
 
-    if args.open_app:
+    if not args.tray_only and (args.open_app or IS_FROZEN):
         threading.Thread(
             target=_launch_edge_and_watch,
             args=(args.host, args.port),
@@ -2494,25 +2748,29 @@ def main(argv: list[str] | None = None) -> int:
         ).start()
 
     def _sig_handler(signum, frame) -> None:
-        threading.Thread(
-            target=lambda: (AUTO_CLIP.stop(), AUTO_TRANSCRIBE.stop(), RECORDER_MGR.stop_all(6.0), server.shutdown()),
-            daemon=True,
-        ).start()
+        _perform_full_shutdown()
 
     signal.signal(signal.SIGINT, _sig_handler)
     if hasattr(signal, "SIGBREAK"):
         signal.signal(signal.SIGBREAK, _sig_handler)
 
-    append_log("APP", f"Servidor iniciado em http://{args.host}:{args.port}/")
-    print(f"Stream-clipping App rodando em http://{args.host}:{args.port}/", flush=True)
+    append_log("APP", f"{APP_NAME} v{APP_VERSION} iniciado em http://{args.host}:{args.port}/")
+    print(f"{APP_NAME} v{APP_VERSION} rodando em http://{args.host}:{args.port}/", flush=True)
 
     try:
         server.serve_forever()
     finally:
+        tray_stop_ev.set()
+        tray.stop()
         AUTO_CLIP.stop()
         AUTO_TRANSCRIBE.stop()
         RECORDER_MGR.stop_all(6.0)
         server.server_close()
+        if _mutex_handle:
+            try:
+                ctypes.windll.kernel32.CloseHandle(_mutex_handle)
+            except Exception:
+                pass
     return 0
 
 

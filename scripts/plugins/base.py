@@ -48,9 +48,26 @@ class PluginManager:
     """Carrega e executa plugins disponíveis na pasta plugins/."""
 
     def __init__(self, plugins_dir: Path | None = None) -> None:
-        self.plugins_dir = plugins_dir or Path(__file__).resolve().parent
+        self.plugins_dir = self._resolve_plugins_dir(plugins_dir)
         self.plugins: list[BaseDetectorPlugin] = []
         self._load_plugins()
+
+    @staticmethod
+    def _resolve_plugins_dir(explicit: Path | None) -> Path:
+        if explicit is not None:
+            return explicit
+        default_dir = Path(__file__).resolve().parent
+        if default_dir.is_dir() and any(default_dir.glob("*.py")):
+            return default_dir
+        try:
+            from config import BUNDLE_DIR, SCRIPTS_DIR
+
+            for cand in (SCRIPTS_DIR / "plugins", BUNDLE_DIR / "scripts" / "plugins"):
+                if cand.is_dir():
+                    return cand
+        except Exception:
+            pass
+        return default_dir
 
     def _load_plugins(self) -> None:
         self.plugins.clear()

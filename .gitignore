@@ -11,7 +11,16 @@ models/
 *.part
 *.chat.jsonl
 
-# Python bytecode
+# ==============================================================================
+# BUILD E INSTALADOR WINDOWS (PYINSTALLER / INNO SETUP)
+# ==============================================================================
+build/
+dist/
+installer/Output/
+RELEASE_NOTES.md
+
+# ==============================================================================
+# PYTHON BYTECODE
 __pycache__/
 *.py[cod]
 *$py.class

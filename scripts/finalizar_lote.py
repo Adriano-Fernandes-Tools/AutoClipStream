@@ -32,11 +32,11 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from config import (
-    CANAIS_DIR,
     MARKER_TYPES,
     VIDEO_EXTENSIONS,
     ensure_channel_structure,
     format_mmss,
+    get_canais_dir,
     list_channel_names,
     load_manual_markers,
     sanitize_channel_name,
@@ -447,7 +447,7 @@ def finalizar_lote(
 
 
 def _lotes_prontos_do_canal(channel_name: str) -> list[str]:
-    dir_proc = CANAIS_DIR / sanitize_channel_name(channel_name) / "03_em_processamento"
+    dir_proc = get_canais_dir() / sanitize_channel_name(channel_name) / "03_em_processamento"
     if not dir_proc.exists():
         return []
     return sorted(

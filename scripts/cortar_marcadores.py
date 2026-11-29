@@ -30,11 +30,11 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from config import (
-    FFMPEG_BIN,
     SUBPROCESS_FLAGS,
     ensure_channel_structure,
     format_mmss,
     gerar_srt_trecho,
+    get_ffmpeg_bin,
     load_channels_config,
 )
 from premiere_xml import probe_video
@@ -61,7 +61,7 @@ def _cortar_trecho(
 
     if modo_copia:
         cmd = [
-            FFMPEG_BIN,
+            get_ffmpeg_bin(),
             "-hide_banner",
             "-loglevel",
             "error",
@@ -92,7 +92,7 @@ def _cortar_trecho(
             else ["-c:v", "libx264", "-preset", "fast", "-crf", "19"]
         )
         cmd = [
-            FFMPEG_BIN,
+            get_ffmpeg_bin(),
             "-hide_banner",
             "-loglevel",
             "error",

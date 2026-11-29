@@ -16,22 +16,93 @@ import sys
 import threading
 import time
 import unicodedata
+import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 # ==============================================================================
-# CAMINHOS DO PROJETO
+# CAMINHOS DO PROJETO (SUPORTA MODO DEV E MODO INSTALADO / CONGELADO)
 # ==============================================================================
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-SCRIPTS_DIR = PROJECT_ROOT / "scripts"
-MARKETING_DIR = PROJECT_ROOT / "marketing"
-CANAIS_CONFIG_FILE = PROJECT_ROOT / "canais.json"
-CANAIS_EXAMPLE_FILE = PROJECT_ROOT / "canais.example.json"
+IS_FROZEN: bool = bool(getattr(sys, "frozen", False))
+
+
+def _is_dir_writable(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".write_probe.tmp"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True
+    except Exception:
+        return False
+
+
+if IS_FROZEN:
+    PROJECT_ROOT = Path(sys.executable).resolve().parent
+    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT)).resolve()
+    SCRIPTS_DIR = BUNDLE_DIR / "scripts" if (BUNDLE_DIR / "scripts").is_dir() else BUNDLE_DIR
+    MARKETING_DIR = (
+        BUNDLE_DIR / "marketing"
+        if (BUNDLE_DIR / "marketing").is_dir()
+        else PROJECT_ROOT / "marketing"
+    )
+    CANAIS_EXAMPLE_FILE = (
+        BUNDLE_DIR / "canais.example.json"
+        if (BUNDLE_DIR / "canais.example.json").exists()
+        else PROJECT_ROOT / "canais.example.json"
+    )
+else:
+    PROJECT_ROOT = Path(__file__).resolve().parent.parent
+    BUNDLE_DIR = PROJECT_ROOT
+    SCRIPTS_DIR = PROJECT_ROOT / "scripts"
+    MARKETING_DIR = PROJECT_ROOT / "marketing"
+    CANAIS_EXAMPLE_FILE = PROJECT_ROOT / "canais.example.json"
+
+
+def _resolve_data_root() -> Path:
+    env_override = os.environ.get("AUTOCLIPSTREAM_DATA_DIR", "").strip()
+    if env_override:
+        p = Path(env_override).expanduser()
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    if not IS_FROZEN and _is_dir_writable(PROJECT_ROOT):
+        return PROJECT_ROOT
+
+    if IS_FROZEN and (PROJECT_ROOT / "portable.marker").exists() and _is_dir_writable(PROJECT_ROOT):
+        return PROJECT_ROOT
+
+    local_app_data = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    data_dir = local_app_data / "AutoClipStream"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir
+
+
+DATA_ROOT: Path = _resolve_data_root()
+BIN_DIR: Path = DATA_ROOT / "bin"
+MODELS_DIR: Path = DATA_ROOT / "models"
+CANAIS_CONFIG_FILE: Path = DATA_ROOT / "canais.json"
+
+if IS_FROZEN:
+    _hf_cache = MODELS_DIR / "huggingface"
+    _hf_cache.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("HF_HOME", str(_hf_cache))
+    os.environ.setdefault("HF_HUB_CACHE", str(_hf_cache))
+    if "SSL_CERT_FILE" not in os.environ:
+        try:
+            import certifi
+
+            _ca_bundle = certifi.where()
+            if Path(_ca_bundle).exists():
+                os.environ["SSL_CERT_FILE"] = _ca_bundle
+                os.environ["REQUESTS_CA_BUNDLE"] = _ca_bundle
+        except Exception:
+            pass
 
 
 def get_canais_dir() -> Path:
-    """Retorna o diretório base de canais configurado em canais.json ou o padrão local."""
+    """Retorna o diretório base de canais configurado em canais.json ou o padrão em DATA_ROOT."""
     try:
         if CANAIS_CONFIG_FILE.exists():
             data = json.loads(CANAIS_CONFIG_FILE.read_text(encoding="utf-8-sig"))
@@ -42,7 +113,7 @@ def get_canais_dir() -> Path:
                 return p
     except Exception:
         pass
-    return PROJECT_ROOT / "canais"
+    return DATA_ROOT / "canais"
 
 
 CANAIS_DIR = get_canais_dir()
@@ -53,8 +124,21 @@ CANAIS_DIR = get_canais_dir()
 
 
 def _resolve_binary(binary_name: str) -> str:
-    """Resolve executable path across PATH and standard Windows user installations."""
-    found = shutil.which(binary_name) or shutil.which(f"{binary_name}.exe")
+    """Resolve executable path across app bin dirs, PATH, and standard Windows locations."""
+    exe_name = f"{binary_name}.exe" if not binary_name.lower().endswith(".exe") else binary_name
+    local_candidates = (
+        BIN_DIR / "ffmpeg" / exe_name,
+        BIN_DIR / exe_name,
+        PROJECT_ROOT / "bin" / "ffmpeg" / exe_name,
+        PROJECT_ROOT / "bin" / exe_name,
+        BUNDLE_DIR / "bin" / "ffmpeg" / exe_name,
+        BUNDLE_DIR / "bin" / exe_name,
+    )
+    for cand in local_candidates:
+        if cand.exists() and cand.is_file():
+            return str(cand)
+
+    found = shutil.which(binary_name) or shutil.which(exe_name)
     if found:
         return found
 
@@ -62,16 +146,16 @@ def _resolve_binary(binary_name: str) -> str:
     if local_app_data:
         winget_root = Path(local_app_data) / "Microsoft" / "WinGet" / "Packages"
         if winget_root.is_dir():
-            matches = list(winget_root.glob(f"**/{binary_name}.exe"))
+            matches = list(winget_root.glob(f"**/{exe_name}"))
             if matches:
                 return str(matches[0])
 
     user_home = Path.home()
-    spotdl_path = user_home / ".spotdl" / f"{binary_name}.exe"
+    spotdl_path = user_home / ".spotdl" / exe_name
     if spotdl_path.exists():
         return str(spotdl_path)
 
-    standard_path = Path(r"C:\ffmpeg\bin") / f"{binary_name}.exe"
+    standard_path = Path(r"C:\ffmpeg\bin") / exe_name
     if standard_path.exists():
         return str(standard_path)
 
@@ -81,6 +165,34 @@ def _resolve_binary(binary_name: str) -> str:
 FFMPEG_BIN = _resolve_binary("ffmpeg")
 FFPROBE_BIN = _resolve_binary("ffprobe")
 SUBPROCESS_FLAGS: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def refresh_ffmpeg_paths() -> tuple[str, str]:
+    """Re-resolves ffmpeg/ffprobe paths after runtime installation and adds to PATH."""
+    global FFMPEG_BIN, FFPROBE_BIN
+    FFMPEG_BIN = _resolve_binary("ffmpeg")
+    FFPROBE_BIN = _resolve_binary("ffprobe")
+    for bin_path in (FFMPEG_BIN, FFPROBE_BIN):
+        p = Path(bin_path)
+        if p.exists():
+            bin_dir = str(p.parent)
+            cur_path = os.environ.get("PATH", "")
+            if bin_dir not in cur_path.split(os.pathsep):
+                os.environ["PATH"] = f"{bin_dir}{os.pathsep}{cur_path}" if cur_path else bin_dir
+    return FFMPEG_BIN, FFPROBE_BIN
+
+
+refresh_ffmpeg_paths()
+
+
+def get_ffmpeg_bin() -> str:
+    """Returns currently resolved FFmpeg executable path."""
+    return FFMPEG_BIN
+
+
+def get_ffprobe_bin() -> str:
+    """Returns currently resolved FFprobe executable path."""
+    return FFPROBE_BIN
 
 # ==============================================================================
 # ESTRUTURA DE PASTAS POR CANAL
@@ -444,10 +556,25 @@ def get_python_console_exe() -> str:
     return str(exe)
 
 
+def build_script_command(script_name: str, *args: str) -> list[str]:
+    """Returns subprocess command for an internal script (source or frozen .exe)."""
+    stem = script_name[:-3] if script_name.endswith(".py") else script_name
+    if IS_FROZEN:
+        return [sys.executable, "--worker", stem, *args]
+    return [get_python_console_exe(), "-u", str(SCRIPTS_DIR / f"{stem}.py"), *args]
+
+
+def build_module_command(module_name: str, *args: str) -> list[str]:
+    """Returns subprocess command to run a Python module in source or frozen mode."""
+    if IS_FROZEN:
+        return [sys.executable, "--module", module_name, *args]
+    return [get_python_console_exe(), "-m", module_name, *args]
+
+
 def load_manual_markers(channel_name: str) -> list[dict[str, Any]]:
     """Lê a lista de marcadores manuais ao vivo do canal (retorna [] se não existir)."""
     safe_name = sanitize_channel_name(channel_name)
-    path = CANAIS_DIR / safe_name / "marcadores_manuais.json"
+    path = get_canais_dir() / safe_name / "marcadores_manuais.json"
     if not path.exists():
         return []
     try:
@@ -481,7 +608,7 @@ _CATEGORY_LOCK = threading.Lock()
 def _query_streamlink_category(clean_url: str) -> None:
     raw_cat = ""
     tag = "geral"
-    cmd = [get_python_console_exe(), "-m", "streamlink", "--json", clean_url]
+    cmd = build_module_command("streamlink", "--json", clean_url)
     try:
         res = subprocess.run(
             cmd,
@@ -561,4 +688,47 @@ def detect_stream_category(url: str, cache_ttl: float = 300.0, block: bool = Fal
         if cached:
             return {"raw": str(cached.get("raw", "")), "tag": str(cached.get("tag", "geral"))}
         return {"raw": "", "tag": "geral"}
+
+
+def download_file_atomic(
+    url: str,
+    dest_path: Path,
+    label: str,
+    *,
+    on_progress: Callable[[str], None] | None = None,
+    on_percent: Callable[[int, str], None] | None = None,
+    timeout: int = 60,
+) -> Path:
+    """Downloads a remote file atomically (.part -> target) while reporting progress."""
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "AutoClipStream/1.0"},
+    )
+    last_log_pct = -10
+    last_ui_pct = -1
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        total = int(resp.headers.get("Content-Length") or 0)
+        downloaded = 0
+        with tmp_path.open("wb") as fp:
+            while True:
+                chunk = resp.read(1024 * 512)
+                if not chunk:
+                    break
+                fp.write(chunk)
+                downloaded += len(chunk)
+                if total > 0:
+                    pct = int((downloaded * 100) / total)
+                    mb_done = downloaded / (1024 * 1024)
+                    mb_tot = total / (1024 * 1024)
+                    msg = f"Baixando {label}: {pct}% ({mb_done:.1f}/{mb_tot:.1f} MB)"
+                    if on_percent and pct >= last_ui_pct + 1:
+                        last_ui_pct = pct
+                        on_percent(pct, msg)
+                    if on_progress and pct >= last_log_pct + 10:
+                        last_log_pct = pct
+                        on_progress(msg)
+    os.replace(str(tmp_path), str(dest_path))
+    return dest_path
 

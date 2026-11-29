@@ -923,6 +923,78 @@ details.resumo-box pre {
   color: var(--text);
   border-color: var(--accent);
 }
+
+/* Setup Guide Wizard & Updater */
+.setup-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.setup-step-pill {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg-input);
+  border: 1px solid var(--hairline);
+  font-size: 11px;
+  color: var(--text-dim);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.setup-step-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--text);
+  font-weight: 600;
+}
+.setup-step-pill.done {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #86efac;
+}
+.setup-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.setup-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--hairline);
+  font-size: 12px;
+}
+.setup-radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--hairline-strong);
+  cursor: pointer;
+}
+.setup-radio-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+.update-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  color: #86efac;
+  cursor: pointer;
+}
 </style>
 </head>
 <body>
@@ -1038,7 +1110,7 @@ details.resumo-box pre {
       </div>
 
       <!-- Caixa IA Local Custom -->
-      <div id="customAiControlBox" style="display:none;margin-top:6px;padding-top:6px;border-top:1px dashed var(--hairline);display:flex;flex-direction:column;gap:4px;">
+      <div id="customAiControlBox" style="display:none;margin-top:6px;padding-top:6px;border-top:1px dashed var(--hairline);flex-direction:column;gap:4px;">
         <label class="side-label" style="padding:0;font-size:10px;">URL do Servidor Local</label>
         <input id="inputLocalAiUrl" type="text" placeholder="http://localhost:11434" style="height:26px;padding:0 6px;border-radius:4px;border:1px solid var(--hairline-strong);background:var(--bg-input);color:var(--text);font-size:10.5px;">
         <label class="side-label" style="padding:0;font-size:10px;">Modelo Local</label>
@@ -1068,11 +1140,15 @@ details.resumo-box pre {
     </div>
 
     <div class="side-footer">
-      <button id="btnOpenProject" class="btn btn-sm">&#128194; Abrir pasta do projeto</button>
+      <button id="btnOpenProject" class="btn btn-sm">&#128194; Abrir pasta do app</button>
       <button id="btnOpenGlobalSettings" class="btn btn-sm" style="margin-top:4px;" onclick="openGlobalSettingsModal()">⚙ Configurações Globais</button>
       <button id="btnOpenExitModal" class="btn btn-red btn-sm" style="margin-top:4px;">✖ Fechar Aplicação</button>
-      <div style="font-size:10px;color:var(--text-dim);text-align:center;margin-top:6px;line-height:1.3;">
-        Servidor ativo em <a id="sideFooterUrl" href="http://127.0.0.1:8795" target="_blank" style="color:var(--accent);text-decoration:none;">http://127.0.0.1:8795</a>
+      <div style="font-size:10px;color:var(--text-dim);text-align:center;margin-top:6px;line-height:1.35;">
+        <div>Servidor ativo em <a id="sideFooterUrl" href="http://127.0.0.1:8795" target="_blank" style="color:var(--accent);text-decoration:none;">http://127.0.0.1:8795</a></div>
+        <div style="margin-top:3px;display:flex;align-items:center;justify-content:center;gap:6px;">
+          <span id="sideVersionLabel">v1.0.0</span>
+          <button id="btnSideUpdateBadge" class="update-pill" style="display:none;" onclick="openGlobalSettingsModal()">Nova versão</button>
+        </div>
       </div>
     </div>
   </aside>
@@ -1240,9 +1316,26 @@ details.resumo-box pre {
       <div class="field form-full">
         <button id="btnSaveClipParams" class="btn btn-primary btn-sm" style="width:100%;">Salvar parâmetros globais</button>
       </div>
+
+      <div class="field form-full" style="padding:10px;border-radius:7px;background:var(--bg-input);border:1px solid var(--hairline-strong);gap:7px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span class="side-label" style="padding:0;font-size:11px;">Sistema &amp; Atualizações</span>
+          <span id="globalVersionTag" class="badge badge-purple" style="font-size:10px;">v1.0.0</span>
+        </div>
+        <div id="updateStatusBox" style="font-size:11.5px;color:var(--text-dim);line-height:1.4;">Clique para verificar se há nova versão no GitHub.</div>
+        <div style="display:flex;gap:6px;">
+          <button id="btnCheckUpdates" class="btn btn-sm" style="flex:1;" onclick="checkUpdatesUI(true)">Verificar Atualizações</button>
+          <button id="btnApplyUpdate" class="btn btn-green btn-sm" style="flex:1;display:none;" onclick="applyUpdateUI()">Atualizar Agora</button>
+        </div>
+        <div id="updateProgressWrap" class="llama-action-bar is-loading" style="display:none;" role="button" tabindex="0">
+          <div id="updateProgressBar" class="llama-action-fill"></div>
+          <span id="updateProgressLabel" class="llama-action-label">Baixando atualização...</span>
+        </div>
+      </div>
     </div>
 
     <div class="modal-footer" style="margin-top:4px;">
+      <button class="btn btn-ghost btn-sm" onclick="closeGlobalSettingsModal(); openSetupGuide(true);">Assistente Inicial</button>
       <button class="btn btn-sm" style="margin-left:auto;" onclick="closeGlobalSettingsModal()">Fechar</button>
     </div>
   </div>
@@ -1325,6 +1418,162 @@ details.resumo-box pre {
         <button id="btnQueueLoteSel" class="btn btn-ghost btn-sm" onclick="runQueueAction('prepare')">📦 Criar Lote c/ Selecionados</button>
       </div>
       <button class="btn btn-sm" onclick="closeQueueModal()">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Assistente de Primeiro Uso -->
+<div id="setupGuideModal" class="modal-backdrop" style="z-index:70;">
+  <div class="modal" style="max-width:600px;gap:14px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+      <div>
+        <h2 style="margin:0;">Configuração Inicial do AutoClipStream</h2>
+        <div id="setupGuideSubtitle" style="font-size:11.5px;color:var(--text-dim);margin-top:2px;">Prepare seu computador em poucos passos</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="skipSetupGuide()">Pular guia</button>
+    </div>
+
+    <div class="setup-steps">
+      <div id="setupPill1" class="setup-step-pill active">1. Ambiente</div>
+      <div id="setupPill2" class="setup-step-pill">2. Pastas &amp; Whisper</div>
+      <div id="setupPill3" class="setup-step-pill">3. IA Local</div>
+      <div id="setupPill4" class="setup-step-pill">4. 1º Canal</div>
+    </div>
+
+    <!-- Passo 1: Dependências -->
+    <div id="setupStep1" class="setup-panel">
+      <div class="setup-check-row">
+        <div>
+          <div style="font-weight:600;">FFmpeg &amp; FFprobe</div>
+          <div id="setupFfmpegPath" style="font-size:11px;color:var(--text-dim);">Necessário para gravar blocos, extrair frames e cortar clipes</div>
+        </div>
+        <span id="setupFfmpegBadge" class="badge">Verificando...</span>
+      </div>
+
+      <div id="setupFfmpegInstallBox" style="display:none;flex-direction:column;gap:6px;padding:10px;border-radius:8px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.35);">
+        <div style="font-size:11.5px;color:#fcd34d;">FFmpeg não detectado neste computador. Baixe automaticamente com um clique (aprox. 80 MB):</div>
+        <button id="btnSetupFfmpeg" class="btn btn-primary btn-sm" onclick="startFfmpegInstallUI()">Instalar FFmpeg Automaticamente</button>
+        <div id="ffmpegProgressWrap" class="llama-action-bar is-loading" style="display:none;" role="button" tabindex="0">
+          <div id="ffmpegProgressBar" class="llama-action-fill"></div>
+          <span id="ffmpegProgressLabel" class="llama-action-label">Preparando download...</span>
+        </div>
+      </div>
+
+      <div class="setup-check-row">
+        <div>
+          <div style="font-weight:600;">Motores de Stream (Streamlink + yt-dlp)</div>
+          <div style="font-size:11px;color:var(--text-dim);">Captura de lives da Twitch e YouTube em tempo real</div>
+        </div>
+        <span id="setupStreamBadge" class="badge">Verificando...</span>
+      </div>
+
+      <div class="setup-check-row">
+        <div>
+          <div style="font-weight:600;">Transcrição Whisper (faster-whisper)</div>
+          <div id="setupHwSummary" style="font-size:11px;color:var(--text-dim);">Detectando CPU, RAM e GPU...</div>
+        </div>
+        <span id="setupWhisperBadge" class="badge">Verificando...</span>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;">
+        <button class="btn btn-sm" onclick="refreshSetupEnvStatus()">Verificar novamente</button>
+      </div>
+    </div>
+
+    <!-- Passo 2: Pastas & Whisper -->
+    <div id="setupStep2" class="setup-panel" style="display:none;">
+      <div class="field">
+        <label for="setupInputDirCanais">Pasta onde salvar as gravações (blocos e canais)</label>
+        <div style="display:flex;gap:6px;min-width:0;">
+          <input id="setupInputDirCanais" type="text" placeholder="Pasta padrão do app" style="flex:1;min-width:0;">
+          <button class="btn btn-sm" onclick="browseFolderInto('setupInputDirCanais')">Pasta</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="setupInputOutputDir">Pasta de saída dos clipes MP4 finais (opcional)</label>
+        <div style="display:flex;gap:6px;min-width:0;">
+          <input id="setupInputOutputDir" type="text" placeholder="(Padrão: 05_cortes_extraidos dentro do canal)" style="flex:1;min-width:0;">
+          <button class="btn btn-sm" onclick="browseFolderInto('setupInputOutputDir')">Pasta</button>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="setupWhisperModel">Modelo Whisper</label>
+          <select id="setupWhisperModel">
+            <option value="auto">Automático (Recomendado)</option>
+            <option value="large-v3-turbo">Turbo (large-v3-turbo)</option>
+            <option value="medium">Equilibrado (medium)</option>
+            <option value="small">Leve (small)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="setupWhisperDevice">Processamento Whisper</label>
+          <select id="setupWhisperDevice">
+            <option value="auto">Automático (GPU/CPU ideal)</option>
+            <option value="cuda">Forçar GPU (CUDA)</option>
+            <option value="cpu">Forçar CPU (int8)</option>
+          </select>
+        </div>
+      </div>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-size:12px;padding:6px 2px;" for="setupChatEnabled">
+        <span>Capturar Chat da Twitch para detectar reações e idioma</span>
+        <input id="setupChatEnabled" type="checkbox" checked style="width:15px;height:15px;accent-color:var(--accent);">
+      </label>
+    </div>
+
+    <!-- Passo 3: IA Local -->
+    <div id="setupStep3" class="setup-panel" style="display:none;">
+      <label class="setup-radio-card selected" id="setupAiCardNone" onclick="selectSetupAiMode('desabilitado')">
+        <input type="radio" name="setupAiRadio" value="desabilitado" checked style="margin-top:3px;accent-color:var(--accent);">
+        <div>
+          <div style="font-weight:600;font-size:12.5px;">Modo Leve — Sem IA pesada (Recomendado para começar rápido)</div>
+          <div style="font-size:11px;color:var(--text-dim);margin-top:2px;">Detecta melhores momentos via energia acústica (FFmpeg), palavras-chave de impacto na fala e picos do chat da Twitch.</div>
+        </div>
+      </label>
+
+      <label class="setup-radio-card" id="setupAiCardLlama" onclick="selectSetupAiMode('llamacpp')">
+        <input type="radio" name="setupAiRadio" value="llamacpp" style="margin-top:3px;accent-color:var(--accent);">
+        <div style="flex:1;min-width:0;">
+          <div style="font-weight:600;font-size:12.5px;">IA Integrada Local (llama.cpp)</div>
+          <div id="setupLlamaHint" style="font-size:11px;color:var(--text-dim);margin-top:2px;">Baixa modelo GGUF localmente (~2.5 GB) para análise contextual inteligente.</div>
+        </div>
+      </label>
+
+      <div id="setupLlamaDownloadBox" style="display:none;flex-direction:column;gap:6px;padding:10px;border-radius:8px;background:var(--bg-input);border:1px solid var(--hairline-strong);">
+        <div id="setupLlamaStatusTxt" style="font-size:11.5px;color:var(--text-dim);">O download pode ser feito agora ou mais tarde na barra lateral.</div>
+        <button id="btnSetupWizardLlama" class="btn btn-primary btn-sm" onclick="startWizardLlamaSetup()">Baixar IA Integrada Agora</button>
+        <div id="setupLlamaProgressWrap" class="llama-action-bar is-loading" style="display:none;" role="button" tabindex="0">
+          <div id="setupLlamaProgressBar" class="llama-action-fill"></div>
+          <span id="setupLlamaProgressLabel" class="llama-action-label">Iniciando...</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Passo 4: Primeiro Canal -->
+    <div id="setupStep4" class="setup-panel" style="display:none;">
+      <div style="font-size:12px;color:var(--text-muted);line-height:1.45;">
+        Adicione seu primeiro canal para gravar ou deixe em branco para cadastrar depois pelo painel principal.
+      </div>
+      <div class="field">
+        <label for="setupChName">Nome do canal (sem espaços)</label>
+        <input id="setupChName" type="text" placeholder="ex: alanzoka">
+      </div>
+      <div class="field">
+        <label for="setupChUrl">URL da live (Twitch ou YouTube)</label>
+        <input id="setupChUrl" type="text" placeholder="https://www.twitch.tv/canal">
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;" for="setupChActive">
+        <input id="setupChActive" type="checkbox" checked style="width:auto;height:auto;accent-color:var(--accent);">
+        Deixar canal ativo para "Gravar ativos"
+      </label>
+    </div>
+
+    <div class="modal-footer">
+      <button id="btnSetupPrev" class="btn btn-sm" onclick="moveSetupStep(-1)" style="display:none;">Voltar</button>
+      <div class="modal-footer-right" style="margin-left:auto;">
+        <button id="btnSetupNext" class="btn btn-primary btn-sm" onclick="moveSetupStep(1)">Avançar</button>
+        <button id="btnSetupFinish" class="btn btn-green btn-sm" onclick="finishSetupGuide()" style="display:none;">Concluir e Abrir Painel</button>
+      </div>
     </div>
   </div>
 </div>
@@ -2049,6 +2298,14 @@ async function refreshState() {
       )
     ) || Boolean(document.querySelector('.modal-backdrop.open'));
 
+    if (data.app_version) {
+      const verTxt = 'v' + data.app_version;
+      const sideVer = document.getElementById('sideVersionLabel');
+      if (sideVer) sideVer.textContent = verTxt;
+      const globVer = document.getElementById('globalVersionTag');
+      if (globVer) globVer.textContent = verTxt;
+    }
+
     const ch = getSelectedChannelObj();
     const currentSig = JSON.stringify({
       tab: state.activeTab,
@@ -2060,7 +2317,7 @@ async function refreshState() {
       catDet: ch?.categoria_detectada,
       jobRunning: data?.job?.running,
       jobText: data?.job?.text,
-      detailsLen: state.details[ch?.nome]?.lotes?.length,
+      detailsLen: state.detailsCache?.[ch?.nome]?.resumos?.length,
     });
 
     const curLogsSig = JSON.stringify(data.logs || {});
@@ -3016,9 +3273,481 @@ async function runQueueAction(action) {
   }
 }
 
+// Shared progress-bar helper (used by llama.cpp, FFmpeg setup, and app updater)
+function _setActionBarState(btnId, wrapId, barId, lblId, { active, loading, error, percent, label, defaultBtnText }) {
+  const btn = btnId ? document.getElementById(btnId) : null;
+  const wrap = document.getElementById(wrapId);
+  const bar = document.getElementById(barId);
+  const lbl = document.getElementById(lblId);
+
+  if (!loading && !error) {
+    if (wrap) {
+      wrap.style.display = 'none';
+      wrap.classList.remove('is-error', 'is-loading');
+    }
+    if (btn) {
+      btn.style.display = active === false ? 'none' : 'inline-flex';
+      btn.disabled = false;
+      if (defaultBtnText) btn.textContent = defaultBtnText;
+    }
+    return;
+  }
+
+  if (btn) btn.style.display = 'none';
+  if (!wrap) return;
+  wrap.style.display = 'flex';
+  wrap.classList.toggle('is-error', Boolean(error));
+  wrap.classList.toggle('is-loading', Boolean(loading && !error));
+  if (bar) {
+    const widthPct = error ? 100 : Math.max(8, Math.min(100, Number(percent) || 8));
+    bar.style.width = widthPct + '%';
+  }
+  if (lbl) lbl.textContent = label || (error ? 'Erro — Clique para tentar novamente' : 'Processando...');
+  wrap.title = error ? (label || 'Clique para tentar novamente') : (label || 'Em andamento...');
+}
+
+let _setupStep = 1;
+let _setupAiMode = 'desabilitado';
+let _setupFfmpegTimer = null;
+let _setupLlamaTimer = null;
+let _updatePollTimer = null;
+let _latestUpdateInfo = null;
+
+async function browseFolderInto(inputId) {
+  try {
+    showToast('Selecione a pasta na janela aberta...');
+    const res = await api('/api/browse/folder');
+    if (res && res.path) {
+      const inp = document.getElementById(inputId);
+      if (inp) inp.value = res.path;
+    }
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function selectSetupAiMode(mode) {
+  _setupAiMode = mode;
+  document.querySelectorAll('input[name="setupAiRadio"]').forEach(r => {
+    r.checked = (r.value === mode);
+  });
+  document.getElementById('setupAiCardNone')?.classList.toggle('selected', mode === 'desabilitado');
+  document.getElementById('setupAiCardLlama')?.classList.toggle('selected', mode === 'llamacpp');
+  const box = document.getElementById('setupLlamaDownloadBox');
+  if (box) box.style.display = mode === 'llamacpp' ? 'flex' : 'none';
+  if (mode === 'llamacpp') checkWizardLlamaStatus();
+}
+
+function _renderSetupStep() {
+  for (let i = 1; i <= 4; i++) {
+    const panel = document.getElementById(`setupStep${i}`);
+    const pill = document.getElementById(`setupPill${i}`);
+    if (panel) panel.style.display = i === _setupStep ? 'flex' : 'none';
+    if (pill) {
+      pill.classList.toggle('active', i === _setupStep);
+      pill.classList.toggle('done', i < _setupStep);
+    }
+  }
+  const prevBtn = document.getElementById('btnSetupPrev');
+  const nextBtn = document.getElementById('btnSetupNext');
+  const finBtn = document.getElementById('btnSetupFinish');
+  if (prevBtn) prevBtn.style.display = _setupStep > 1 ? 'inline-flex' : 'none';
+  if (nextBtn) nextBtn.style.display = _setupStep < 4 ? 'inline-flex' : 'none';
+  if (finBtn) finBtn.style.display = _setupStep === 4 ? 'inline-flex' : 'none';
+}
+
+function moveSetupStep(delta) {
+  _setupStep = Math.max(1, Math.min(4, _setupStep + delta));
+  _renderSetupStep();
+}
+
+function _applyFfmpegInstallState(env) {
+  const ffBadge = document.getElementById('setupFfmpegBadge');
+  const ffPathEl = document.getElementById('setupFfmpegPath');
+  const ffBox = document.getElementById('setupFfmpegInstallBox');
+  const stBadge = document.getElementById('setupStreamBadge');
+  const whBadge = document.getElementById('setupWhisperBadge');
+  const hwSummary = document.getElementById('setupHwSummary');
+
+  if (ffBadge) {
+    ffBadge.className = env.ffmpeg_ok ? 'badge badge-green' : 'badge badge-red';
+    ffBadge.textContent = env.ffmpeg_ok ? 'Instalado' : 'Ausente';
+  }
+  if (ffPathEl) {
+    ffPathEl.textContent = env.ffmpeg_ok
+      ? `Detectado: ${env.ffmpeg_path}`
+      : 'Necessário para gravar blocos, gerar grades e cortar clipes MP4';
+  }
+  if (stBadge) {
+    const streamOk = env.streamlink_ok || env.ytdlp_ok;
+    stBadge.className = streamOk ? 'badge badge-green' : 'badge badge-red';
+    stBadge.textContent = streamOk ? 'Pronto' : 'Ausente';
+  }
+  if (whBadge) {
+    whBadge.className = env.whisper_ok ? 'badge badge-green' : 'badge badge-red';
+    whBadge.textContent = env.whisper_ok ? 'Pronto' : 'Ausente';
+  }
+
+  const hw = state.data?.hardware_profile;
+  if (hwSummary && hw) {
+    const gpuTxt = hw.gpu ? hw.gpu.name : 'Sem GPU dedicada (modo CPU)';
+    hwSummary.textContent = `${hw.cpu?.cores || '?'}c/${hw.cpu?.threads || '?'}t · ${hw.ram_total_gb || '?'} GB RAM · ${gpuTxt}`;
+  }
+
+  const inst = env.ffmpeg_install || {};
+  if (ffBox) {
+    ffBox.style.display = (!env.ffmpeg_ok || inst.installing || inst.error) ? 'flex' : 'none';
+  }
+
+  if (inst.installing) {
+    _setActionBarState('btnSetupFfmpeg', 'ffmpegProgressWrap', 'ffmpegProgressBar', 'ffmpegProgressLabel', {
+      loading: true,
+      error: false,
+      percent: inst.percent,
+      label: inst.progress || 'Baixando FFmpeg...',
+    });
+    _ensureFfmpegPolling();
+  } else if (inst.error) {
+    _setActionBarState('btnSetupFfmpeg', 'ffmpegProgressWrap', 'ffmpegProgressBar', 'ffmpegProgressLabel', {
+      loading: false,
+      error: true,
+      percent: 100,
+      label: `Erro: ${inst.error} — Clique para tentar novamente`,
+    });
+  } else {
+    _setActionBarState('btnSetupFfmpeg', 'ffmpegProgressWrap', 'ffmpegProgressBar', 'ffmpegProgressLabel', {
+      active: !env.ffmpeg_ok,
+      loading: false,
+      error: false,
+      defaultBtnText: 'Instalar FFmpeg Automaticamente',
+    });
+  }
+}
+
+async function refreshSetupEnvStatus() {
+  try {
+    const env = await api('/api/env/status');
+    _applyFfmpegInstallState(env);
+    return env;
+  } catch (_) {
+    return null;
+  }
+}
+
+function _ensureFfmpegPolling() {
+  if (_setupFfmpegTimer) return;
+  _setupFfmpegTimer = setInterval(async () => {
+    const env = await refreshSetupEnvStatus();
+    if (!env || !env.ffmpeg_install?.installing) {
+      clearInterval(_setupFfmpegTimer);
+      _setupFfmpegTimer = null;
+      if (env && env.ffmpeg_ok) showToast('FFmpeg instalado com sucesso!');
+    }
+  }, 1000);
+}
+
+async function startFfmpegInstallUI() {
+  _setActionBarState('btnSetupFfmpeg', 'ffmpegProgressWrap', 'ffmpegProgressBar', 'ffmpegProgressLabel', {
+    loading: true,
+    error: false,
+    percent: 4,
+    label: 'Iniciando download do FFmpeg...',
+  });
+  try {
+    await api('/api/env/ffmpeg-install', { method: 'POST', body: '{}' });
+    _ensureFfmpegPolling();
+  } catch (err) {
+    _setActionBarState('btnSetupFfmpeg', 'ffmpegProgressWrap', 'ffmpegProgressBar', 'ffmpegProgressLabel', {
+      loading: false,
+      error: true,
+      percent: 100,
+      label: `${err.message || 'Falha'} — Clique para tentar novamente`,
+    });
+  }
+}
+
+document.getElementById('ffmpegProgressWrap')?.addEventListener('click', () => {
+  if (document.getElementById('ffmpegProgressWrap')?.classList.contains('is-error')) {
+    startFfmpegInstallUI();
+  }
+});
+
+async function checkWizardLlamaStatus() {
+  const txt = document.getElementById('setupLlamaStatusTxt');
+  try {
+    const res = await api('/api/llamacpp/status');
+    const hint = document.getElementById('setupLlamaHint');
+    if (hint && res.model_label) {
+      hint.textContent = `Modelo recomendado: ${res.model_label} (execução em ${res.backend === 'cuda' ? 'GPU CUDA' : 'CPU'}).`;
+    }
+    if (res.installing) {
+      if (txt) txt.textContent = 'Instalando IA integrada em segundo plano...';
+      _setActionBarState('btnSetupWizardLlama', 'setupLlamaProgressWrap', 'setupLlamaProgressBar', 'setupLlamaProgressLabel', {
+        loading: true,
+        error: false,
+        percent: res.percent,
+        label: res.progress || 'Baixando IA integrada...',
+      });
+      if (!_setupLlamaTimer) {
+        _setupLlamaTimer = setInterval(async () => {
+          const cur = await checkWizardLlamaStatus();
+          if (!cur || !cur.installing) {
+            clearInterval(_setupLlamaTimer);
+            _setupLlamaTimer = null;
+          }
+        }, 1000);
+      }
+    } else if (res.error) {
+      if (txt) txt.innerHTML = `<span style="color:#f87171;">${escapeHtml(res.error)}</span>`;
+      _setActionBarState('btnSetupWizardLlama', 'setupLlamaProgressWrap', 'setupLlamaProgressBar', 'setupLlamaProgressLabel', {
+        loading: false,
+        error: true,
+        percent: 100,
+        label: 'Erro — Clique para tentar novamente',
+      });
+    } else if (res.installed && res.model_installed) {
+      if (txt) txt.innerHTML = '<span style="color:#4ade80;">IA integrada instalada e pronta para uso!</span>';
+      _setActionBarState('btnSetupWizardLlama', 'setupLlamaProgressWrap', 'setupLlamaProgressBar', 'setupLlamaProgressLabel', {
+        active: false,
+        loading: false,
+        error: false,
+      });
+    } else {
+      if (txt) txt.textContent = 'Você pode baixar agora (~2.5 GB) ou deixar para depois na barra lateral.';
+      _setActionBarState('btnSetupWizardLlama', 'setupLlamaProgressWrap', 'setupLlamaProgressBar', 'setupLlamaProgressLabel', {
+        active: true,
+        loading: false,
+        error: false,
+        defaultBtnText: 'Baixar IA Integrada Agora',
+      });
+    }
+    return res;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function startWizardLlamaSetup() {
+  _setActionBarState('btnSetupWizardLlama', 'setupLlamaProgressWrap', 'setupLlamaProgressBar', 'setupLlamaProgressLabel', {
+    loading: true,
+    error: false,
+    percent: 4,
+    label: 'Iniciando download da IA...',
+  });
+  try {
+    await api('/api/llamacpp/setup', { method: 'POST', body: '{}' });
+    checkWizardLlamaStatus();
+  } catch (err) {
+    _setActionBarState('btnSetupWizardLlama', 'setupLlamaProgressWrap', 'setupLlamaProgressBar', 'setupLlamaProgressLabel', {
+      loading: false,
+      error: true,
+      percent: 100,
+      label: 'Erro — Clique para tentar novamente',
+    });
+  }
+}
+
+document.getElementById('setupLlamaProgressWrap')?.addEventListener('click', () => {
+  if (document.getElementById('setupLlamaProgressWrap')?.classList.contains('is-error')) {
+    startWizardLlamaSetup();
+  }
+});
+
+async function openSetupGuide(resetStep = true) {
+  if (resetStep) _setupStep = 1;
+  const pad = state.data?.padroes || {};
+  const dirInp = document.getElementById('setupInputDirCanais');
+  const outInp = document.getElementById('setupInputOutputDir');
+  if (dirInp) {
+    dirInp.value = pad.diretorio_canais || '';
+    if (state.data?.diretorio_canais_efetivo) {
+      dirInp.placeholder = state.data.diretorio_canais_efetivo;
+    }
+  }
+  if (outInp) outInp.value = pad.output_dir || '';
+  const whMod = document.getElementById('setupWhisperModel');
+  if (whMod) whMod.value = pad.whisper_model || 'auto';
+  const whDev = document.getElementById('setupWhisperDevice');
+  if (whDev) whDev.value = pad.whisper_device || 'auto';
+  const chatCb = document.getElementById('setupChatEnabled');
+  if (chatCb) chatCb.checked = pad.chat_capture_enabled !== false;
+
+  selectSetupAiMode(pad.ai_backend === 'llamacpp' ? 'llamacpp' : 'desabilitado');
+  _renderSetupStep();
+  document.getElementById('setupGuideModal').classList.add('open');
+  await refreshSetupEnvStatus();
+}
+
+async function skipSetupGuide() {
+  document.getElementById('setupGuideModal').classList.remove('open');
+  try {
+    await api('/api/settings', { method: 'POST', body: JSON.stringify({ setup_complete: true }) });
+    await refreshState();
+  } catch (_) {}
+}
+
+async function finishSetupGuide() {
+  try {
+    const dirCanais = (document.getElementById('setupInputDirCanais')?.value || '').trim();
+    const outDir = (document.getElementById('setupInputOutputDir')?.value || '').trim();
+    const whisperModel = document.getElementById('setupWhisperModel')?.value || 'auto';
+    const whisperDevice = document.getElementById('setupWhisperDevice')?.value || 'auto';
+    const chatEnabled = !!document.getElementById('setupChatEnabled')?.checked;
+
+    await api('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({
+        diretorio_canais: dirCanais,
+        output_dir: outDir,
+        whisper_model: whisperModel,
+        whisper_device: whisperDevice,
+        chat_capture_enabled: chatEnabled,
+        ai_backend: _setupAiMode,
+        setup_complete: true,
+      }),
+    });
+
+    const chName = (document.getElementById('setupChName')?.value || '').trim();
+    const chUrl = (document.getElementById('setupChUrl')?.value || '').trim();
+    const chAtivo = !!document.getElementById('setupChActive')?.checked;
+    if (chUrl) {
+      const inferredName = chName || chUrl.split('/').filter(Boolean).pop() || 'meu_canal';
+      await api('/api/channels/save', {
+        method: 'POST',
+        body: JSON.stringify({
+          channel: { nome: inferredName, url: chUrl, ativo: chAtivo },
+        }),
+      });
+      state.selectedChannel = inferredName;
+    }
+
+    document.getElementById('setupGuideModal').classList.remove('open');
+    showToast('Configuração inicial concluída!');
+    await refreshState();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function checkUpdatesUI(force = false) {
+  const box = document.getElementById('updateStatusBox');
+  const applyBtn = document.getElementById('btnApplyUpdate');
+  const badge = document.getElementById('btnSideUpdateBadge');
+  if (box && force) box.textContent = 'Consultando releases no GitHub...';
+
+  try {
+    const res = await api(`/api/update/check${force ? '?force=1' : ''}`);
+    _latestUpdateInfo = res;
+    if (!res.ok) {
+      if (box && force) box.innerHTML = `<span style="color:#f87171;">Erro ao verificar: ${escapeHtml(res.error)}</span>`;
+      if (applyBtn) applyBtn.style.display = 'none';
+      return res;
+    }
+
+    if (res.has_update) {
+      if (badge) {
+        badge.style.display = 'inline-flex';
+        badge.textContent = `Atualizar ${res.remote_version}`;
+      }
+      if (box) {
+        box.innerHTML = `<span style="color:#4ade80;">Nova versão disponível: <b>${escapeHtml(res.remote_version)}</b></span> (atual: ${escapeHtml(res.current_version)})`;
+      }
+      if (applyBtn) {
+        applyBtn.style.display = 'inline-flex';
+        applyBtn.textContent = res.can_auto_apply ? 'Instalar Atualização' : 'Abrir Release';
+      }
+    } else {
+      if (badge) badge.style.display = 'none';
+      if (applyBtn) applyBtn.style.display = 'none';
+      if (box) {
+        box.textContent = `Você está na versão mais recente (${res.current_version}).`;
+      }
+    }
+    return res;
+  } catch (err) {
+    if (box && force) box.innerHTML = `<span style="color:#f87171;">${escapeHtml(err.message)}</span>`;
+    return null;
+  }
+}
+
+function _ensureUpdatePolling() {
+  if (_updatePollTimer) return;
+  _updatePollTimer = setInterval(async () => {
+    try {
+      const st = await api('/api/update/status');
+      if (st.updating) {
+        _setActionBarState('btnApplyUpdate', 'updateProgressWrap', 'updateProgressBar', 'updateProgressLabel', {
+          loading: true,
+          error: false,
+          percent: st.percent,
+          label: st.progress || 'Baixando atualização...',
+        });
+      } else if (st.error) {
+        clearInterval(_updatePollTimer);
+        _updatePollTimer = null;
+        _setActionBarState('btnApplyUpdate', 'updateProgressWrap', 'updateProgressBar', 'updateProgressLabel', {
+          loading: false,
+          error: true,
+          percent: 100,
+          label: `Erro: ${st.error} — Clique para tentar novamente`,
+        });
+      } else {
+        clearInterval(_updatePollTimer);
+        _updatePollTimer = null;
+      }
+    } catch (_) {}
+  }, 900);
+}
+
+async function applyUpdateUI() {
+  if (!_latestUpdateInfo || !_latestUpdateInfo.has_update) return;
+  if (!_latestUpdateInfo.can_auto_apply) {
+    window.open(_latestUpdateInfo.release_url || 'https://github.com/Adriano-Fernandes-Tools/AutoClipStream/releases', '_blank');
+    return;
+  }
+  _setActionBarState('btnApplyUpdate', 'updateProgressWrap', 'updateProgressBar', 'updateProgressLabel', {
+    loading: true,
+    error: false,
+    percent: 4,
+    label: 'Preparando download da atualização...',
+  });
+  try {
+    await api('/api/update/apply', {
+      method: 'POST',
+      body: JSON.stringify({ download_url: _latestUpdateInfo.download_url || '' }),
+    });
+    _ensureUpdatePolling();
+  } catch (err) {
+    _setActionBarState('btnApplyUpdate', 'updateProgressWrap', 'updateProgressBar', 'updateProgressLabel', {
+      loading: false,
+      error: true,
+      percent: 100,
+      label: `Erro: ${err.message} — Clique para tentar novamente`,
+    });
+  }
+}
+
+document.getElementById('updateProgressWrap')?.addEventListener('click', () => {
+  if (document.getElementById('updateProgressWrap')?.classList.contains('is-error')) {
+    applyUpdateUI();
+  }
+});
+
+async function runStartupChecks() {
+  try {
+    const env = await api('/api/env/status');
+    const pad = state.data?.padroes || {};
+    if (!pad.setup_complete && (!env.ffmpeg_ok || !env.has_channels)) {
+      await openSetupGuide(true);
+    }
+  } catch (_) {}
+  setTimeout(() => checkUpdatesUI(false), 1800);
+}
+
 refreshState().then(() => {
   renderAll();
   setInterval(refreshState, 2000);
+  runStartupChecks();
 });
 </script>
 </body>
