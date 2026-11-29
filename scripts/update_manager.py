@@ -141,6 +141,48 @@ def _pick_release_asset(assets: list[dict[str, Any]]) -> tuple[str, str, int]:
     return "", "", 0
 
 
+def _fetch_latest_release_web() -> dict[str, Any] | None:
+    """Fallback without REST API quota: resolves /releases/latest redirect and expanded_assets."""
+    headers = {"User-Agent": f"{APP_NAME}/{APP_VERSION}"}
+    req = urllib.request.Request(f"{RELEASES_HTML_URL}/latest", headers=headers)
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        final_url = resp.geturl()
+        html = resp.read().decode("utf-8", errors="replace")
+
+    tag = final_url.rstrip("/").split("/")[-1]
+    if not tag or tag == "releases":
+        return None
+
+    title_m = re.search(r"<title>(.*?)</title>", html, re.S)
+    page_title = title_m.group(1).strip() if title_m else tag
+    clean_title = re.sub(r"^\s*Release\s+", "", page_title).split("·")[0].strip()
+
+    exp_url = f"{RELEASES_HTML_URL}/expanded_assets/{tag}"
+    exp_req = urllib.request.Request(exp_url, headers=headers)
+    with urllib.request.urlopen(exp_req, timeout=15) as exp_resp:
+        exp_html = exp_resp.read().decode("utf-8", errors="replace")
+
+    hrefs = re.findall(
+        rf'href="(/{re.escape(GITHUB_OWNER)}/{re.escape(GITHUB_REPO)}/releases/download/[^"]+)"',
+        exp_html,
+    )
+    assets = [
+        {
+            "name": h.rsplit("/", 1)[-1],
+            "browser_download_url": f"https://github.com{h}",
+            "size": 0,
+        }
+        for h in dict.fromkeys(hrefs)
+    ]
+    return {
+        "tag_name": tag,
+        "name": clean_title,
+        "html_url": final_url,
+        "body": "",
+        "assets": assets,
+    }
+
+
 def _fetch_latest_release() -> dict[str, Any] | None:
     headers = {
         "User-Agent": f"{APP_NAME}/{APP_VERSION}",
@@ -153,16 +195,27 @@ def _fetch_latest_release() -> dict[str, Any] | None:
         if isinstance(data, dict) and data.get("tag_name"):
             return data
     except urllib.error.HTTPError as exc:
+        if exc.code in (403, 429):
+            return _fetch_latest_release_web()
         if exc.code not in (404,):
             raise
+    except Exception:
+        web_rel = _fetch_latest_release_web()
+        if web_rel:
+            return web_rel
 
-    req = urllib.request.Request(RELEASES_LIST_URL, headers=headers)
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        releases = json.loads(resp.read().decode("utf-8"))
-    if isinstance(releases, list):
-        for rel in releases:
-            if isinstance(rel, dict) and not rel.get("draft") and not rel.get("prerelease"):
-                return rel
+    try:
+        req = urllib.request.Request(RELEASES_LIST_URL, headers=headers)
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            releases = json.loads(resp.read().decode("utf-8"))
+        if isinstance(releases, list):
+            for rel in releases:
+                if isinstance(rel, dict) and not rel.get("draft") and not rel.get("prerelease"):
+                    return rel
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 429):
+            return _fetch_latest_release_web()
+        raise
     return None
 
 

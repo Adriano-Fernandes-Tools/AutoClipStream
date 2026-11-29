@@ -178,6 +178,53 @@ def _pick_llama_release_assets(assets: list[dict[str, Any]], use_cuda: bool) -> 
     return []
 
 
+def _fetch_llama_releases_web(max_tags: int = 3) -> list[dict[str, Any]]:
+    """Fallback sem rate-limit da API REST: lê tags bNNNN e expanded_assets do GitHub."""
+    import re
+
+    headers = {"User-Agent": "AutoClipStream/1.0"}
+    req = urllib.request.Request("https://github.com/ggml-org/llama.cpp/releases", headers=headers)
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        html = resp.read().decode("utf-8", errors="replace")
+
+    tags = list(dict.fromkeys(re.findall(r"/ggml-org/llama\.cpp/releases/tag/(b\d+)", html)))
+    releases: list[dict[str, Any]] = []
+    for tag in tags[:max_tags]:
+        exp_url = f"https://github.com/ggml-org/llama.cpp/releases/expanded_assets/{tag}"
+        exp_req = urllib.request.Request(exp_url, headers=headers)
+        with urllib.request.urlopen(exp_req, timeout=20) as exp_resp:
+            exp_html = exp_resp.read().decode("utf-8", errors="replace")
+        hrefs = re.findall(r'href="(/ggml-org/llama\.cpp/releases/download/[^"]+\.zip)"', exp_html)
+        assets = [
+            {"name": h.rsplit("/", 1)[-1], "browser_download_url": f"https://github.com{h}"}
+            for h in dict.fromkeys(hrefs)
+        ]
+        if assets:
+            releases.append({"tag_name": tag, "assets": assets})
+    return releases
+
+
+def _fetch_llama_releases() -> list[dict[str, Any]]:
+    """Consulta releases do llama.cpp na API oficial com fallback web em caso de rate limit."""
+    req = urllib.request.Request(
+        LLAMA_RELEASES_API,
+        headers={"User-Agent": "AutoClipStream/1.0", "Accept": "application/vnd.github+json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            releases = json.loads(resp.read().decode("utf-8"))
+        if isinstance(releases, dict):
+            return [releases]
+        if isinstance(releases, list) and releases:
+            return releases
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (403, 429):
+            raise
+    except Exception:
+        pass
+    return _fetch_llama_releases_web()
+
+
 def install_llama_binary(on_progress: Callable[[str], None] | None = None) -> Path:
     """Baixa e extrai o binário oficial do llama.cpp (CPU ou CUDA) em bin/llama/."""
     existing = get_llama_server_exe()
@@ -193,17 +240,7 @@ def install_llama_binary(on_progress: Callable[[str], None] | None = None) -> Pa
     use_cuda = profile["recommended"]["llama_backend"] == "cuda"
     _progress(f"Consultando release oficial do llama.cpp ({'CUDA' if use_cuda else 'CPU'})...", 2)
 
-    req = urllib.request.Request(
-        LLAMA_RELEASES_API,
-        headers={"User-Agent": "AutoClipStream/1.0", "Accept": "application/vnd.github+json"},
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        releases = json.loads(resp.read().decode("utf-8"))
-
-    # A API agora retorna uma lista; a tag /releases/latest pode estar vazia.
-    # Percorre as releases mais recentes até encontrar uma com assets binários.
-    if isinstance(releases, dict):
-        releases = [releases]
+    releases = _fetch_llama_releases()
 
     chosen: list[dict[str, Any]] = []
     for release in releases:
