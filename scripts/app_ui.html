@@ -741,14 +741,15 @@ details.resumo-box pre {
 .modal {
   width: 100%;
   max-width: 480px;
-  max-height: calc(100vh - 48px);
+  max-height: calc(100vh - 32px);
   background: var(--bg-surface);
   border: 1px solid var(--hairline-strong);
   border-radius: 12px;
   padding: 20px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -756,14 +757,16 @@ details.resumo-box pre {
 
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
 }
 .form-full { grid-column: 1 / -1; }
 
-.field { display: flex; flex-direction: column; gap: 5px; }
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .field label { font-size: 11.5px; color: var(--text-muted); font-weight: 500; }
 .field input, .field select {
+  width: 100%;
+  min-width: 0;
   height: 34px;
   padding: 0 10px;
   border-radius: 7px;
@@ -772,8 +775,80 @@ details.resumo-box pre {
   color: var(--text);
   font-family: inherit;
   font-size: 12.5px;
+  text-overflow: ellipsis;
 }
 .field input:focus, .field select:focus { outline: none; border-color: var(--accent); }
+
+.btn-stacked {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 10px;
+  text-align: center;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+@keyframes llamaShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.llama-action-bar {
+  position: relative;
+  width: 100%;
+  min-height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--accent-border);
+  background: var(--bg-input);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text);
+  user-select: none;
+  transition: border-color 0.2s, background 0.2s;
+}
+.llama-action-bar.is-loading {
+  cursor: wait;
+}
+.llama-action-bar.is-error {
+  cursor: pointer;
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
+}
+.llama-action-bar.is-error:hover {
+  background: rgba(239, 68, 68, 0.26);
+}
+.llama-action-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: linear-gradient(90deg, rgba(124, 92, 255, 0.55), rgba(124, 92, 255, 0.85), rgba(124, 92, 255, 0.55));
+  background-size: 200% 100%;
+  animation: llamaShimmer 1.6s linear infinite;
+  transition: width 0.35s ease;
+  pointer-events: none;
+}
+.llama-action-bar.is-error .llama-action-fill {
+  width: 100% !important;
+  background: rgba(239, 68, 68, 0.18);
+  animation: none;
+}
+.llama-action-label {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
 
 .modal-footer {
   display: flex;
@@ -945,8 +1020,14 @@ details.resumo-box pre {
 
       <!-- Caixa llama.cpp Integrado -->
       <div id="llamacppControlBox" style="display:none;margin-top:6px;padding-top:6px;border-top:1px dashed var(--hairline);">
-        <div id="llamacppStatusText" style="font-size:10.5px;color:var(--text-dim);margin-bottom:4px;">Verificando IA integrada...</div>
+        <div id="llamacppStatusText" style="font-size:10.5px;color:var(--text-dim);margin-bottom:4px;word-break:break-word;">Verificando IA integrada...</div>
+        <!-- Botão normal (idle) -->
         <button id="btnSetupLlamaCpp" class="btn btn-sm btn-primary" style="width:100%;font-size:10.5px;padding:4px 6px;">Instalar / Baixar IA Integrada</button>
+        <!-- Barra de loading / erro (clicável no erro) -->
+        <div id="llamaProgressWrap" class="llama-action-bar is-loading" style="display:none;" role="button" tabindex="0">
+          <div id="llamaProgressBar" class="llama-action-fill"></div>
+          <span id="llamaProgressLabel" class="llama-action-label">Iniciando...</span>
+        </div>
       </div>
 
       <!-- Caixa Ollama (Alternativo) -->
@@ -1075,63 +1156,63 @@ details.resumo-box pre {
 
 <!-- Modal Configurações Globais -->
 <div id="globalSettingsModal" class="modal-backdrop">
-  <div class="modal" style="max-width:520px;">
+  <div class="modal" style="max-width:540px;padding:18px 20px;gap:10px;">
     <h2>&#9881; Configurações Globais</h2>
-    <div class="form-grid" style="margin-top:14px;overflow-y:auto;flex:1;padding-right:2px;">
+    <div class="form-grid" style="margin-top:4px;">
       <div class="field form-full">
         <label class="side-label" style="padding:0;font-size:11.5px;" for="inputDiretorioCanais">Pasta Raiz das Gravações</label>
-        <div style="display:flex;gap:6px;margin-top:4px;">
-          <input id="inputDiretorioCanais" type="text" placeholder="(Padrão: canais/ no projeto)" style="flex:1;">
-          <button id="btnBrowseDiretorioCanais" class="btn btn-sm" title="Escolher pasta no computador">📁</button>
+        <div style="display:flex;gap:6px;min-width:0;">
+          <input id="inputDiretorioCanais" type="text" placeholder="(Padrão: canais/ no projeto)" style="flex:1;min-width:0;">
+          <button id="btnBrowseDiretorioCanais" class="btn btn-sm" title="Escolher pasta no computador">Pasta</button>
         </div>
-        <div style="display:flex;gap:6px;margin-top:6px;">
+        <div style="display:flex;gap:6px;">
           <button id="btnSaveDiretorioCanais" class="btn btn-sm" style="flex:1;">Salvar pasta raiz</button>
           <button id="btnOpenDiretorioCanais" class="btn btn-ghost btn-sm" style="flex:1;">Abrir pasta</button>
         </div>
-        <div class="field-hint" style="font-size:11px;color:var(--text-dim);margin-top:4px;">
+        <div class="field-hint" style="font-size:11px;color:var(--text-dim);">
           Onde ficam as subpastas de cada canal com seus blocos gravados e históricos.
         </div>
       </div>
 
-      <div class="field form-full" style="margin-top:10px;">
+      <div class="field form-full">
         <label class="side-label" style="padding:0;font-size:11.5px;" for="inputOutputDir">Pasta de Saída dos Clipes</label>
-        <div style="display:flex;gap:6px;margin-top:4px;">
-          <input id="inputOutputDir" type="text" placeholder="(Padrão: 05_cortes_extraidos no canal)" style="flex:1;">
-          <button id="btnBrowseOutputDir" class="btn btn-sm" title="Escolher pasta no computador">📁</button>
+        <div style="display:flex;gap:6px;min-width:0;">
+          <input id="inputOutputDir" type="text" placeholder="(Padrão: 05_cortes_extraidos no canal)" style="flex:1;min-width:0;">
+          <button id="btnBrowseOutputDir" class="btn btn-sm" title="Escolher pasta no computador">Pasta</button>
         </div>
-        <div style="display:flex;gap:6px;margin-top:6px;">
+        <div style="display:flex;gap:6px;">
           <button id="btnSaveOutputDir" class="btn btn-sm" style="flex:1;">Salvar pasta de saída</button>
           <button id="btnOpenOutputDir" class="btn btn-ghost btn-sm" style="flex:1;">Abrir pasta</button>
         </div>
-        <div class="field-hint" style="font-size:11px;color:var(--text-dim);margin-top:4px;">
+        <div class="field-hint" style="font-size:11px;color:var(--text-dim);">
           Destino para onde os vídeos MP4 recortados são exportados.
         </div>
       </div>
 
-      <div class="field" style="margin-top:10px;">
+      <div class="field">
         <label class="side-label" style="padding:0;font-size:11.5px;" for="inputMaxClipsPerBlock">Máximo de clipes por bloco</label>
-        <input id="inputMaxClipsPerBlock" type="number" min="1" max="15" value="5" style="margin-top:4px;">
-        <div class="field-hint" style="font-size:11px;color:var(--text-dim);margin-top:4px;">
+        <input id="inputMaxClipsPerBlock" type="number" min="1" max="15" value="5">
+        <div class="field-hint" style="font-size:11px;color:var(--text-dim);">
           Limite por bloco de 10 min (1 a 15).
         </div>
       </div>
 
-      <div class="field" style="margin-top:10px;">
+      <div class="field">
         <label class="side-label" style="padding:0;font-size:11.5px;" for="inputClipDurationSec">Duração de cada clipe (seg)</label>
-        <input id="inputClipDurationSec" type="number" min="10" max="120" value="30" style="margin-top:4px;">
-        <div class="field-hint" style="font-size:11px;color:var(--text-dim);margin-top:4px;">
+        <input id="inputClipDurationSec" type="number" min="10" max="120" value="30">
+        <div class="field-hint" style="font-size:11px;color:var(--text-dim);">
           Duração padrão em segundos (10 a 120s).
         </div>
       </div>
 
-      <div class="field form-full" style="margin-top:10px;padding:10px;border-radius:6px;background:var(--bg-input);border:1px solid var(--hairline-strong);">
-        <div class="side-label" style="padding:0;font-size:11.5px;margin-bottom:4px;">Hardware Detectado &amp; Perfil de Potência</div>
-        <div id="hardwareProfileBox" style="font-size:11.5px;color:var(--text-dim);line-height:1.45;">Detectando CPU, RAM e GPU...</div>
+      <div class="field form-full" style="padding:9px 10px;border-radius:6px;background:var(--bg-input);border:1px solid var(--hairline-strong);">
+        <div class="side-label" style="padding:0;font-size:11.5px;margin-bottom:2px;">Hardware Detectado &amp; Perfil de Potência</div>
+        <div id="hardwareProfileBox" style="font-size:11.5px;color:var(--text-dim);line-height:1.4;">Detectando CPU, RAM e GPU...</div>
       </div>
 
-      <div class="field" style="margin-top:10px;">
+      <div class="field">
         <label class="side-label" style="padding:0;font-size:11.5px;" for="selectWhisperModel">Potência do Whisper (Transcrição)</label>
-        <select id="selectWhisperModel" style="margin-top:4px;">
+        <select id="selectWhisperModel">
           <option value="auto">Automático (Recomendado)</option>
           <option value="large-v3-turbo">Turbo (large-v3-turbo — Rápido e Preciso)</option>
           <option value="large-v3">Máxima Precisão (large-v3 — Pesado)</option>
@@ -1140,28 +1221,28 @@ details.resumo-box pre {
         </select>
       </div>
 
-      <div class="field" style="margin-top:10px;">
+      <div class="field">
         <label class="side-label" style="padding:0;font-size:11.5px;" for="selectWhisperDevice">Dispositivo Whisper</label>
-        <select id="selectWhisperDevice" style="margin-top:4px;">
+        <select id="selectWhisperDevice">
           <option value="auto">Automático (Detecta GPU/CPU ideal)</option>
           <option value="cuda">Forçar GPU (CUDA)</option>
           <option value="cpu">Forçar CPU (int8)</option>
         </select>
       </div>
 
-      <div class="field form-full" style="margin-top:8px;">
-        <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-size:12px;color:var(--text);" for="cbChatCaptureEnabled">
+      <div class="field form-full">
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-size:12px;color:var(--text);" for="cbChatCaptureEnabled">
           <span>Capturar e analisar Chat ao vivo (Twitch IRC + detecção de idioma)</span>
-          <input id="cbChatCaptureEnabled" type="checkbox" checked style="width:15px;height:15px;accent-color:var(--accent);cursor:pointer;">
+          <input id="cbChatCaptureEnabled" type="checkbox" checked style="width:15px;height:15px;flex-shrink:0;accent-color:var(--accent);cursor:pointer;">
         </label>
       </div>
 
-      <div class="field form-full" style="margin-top:4px;">
+      <div class="field form-full">
         <button id="btnSaveClipParams" class="btn btn-primary btn-sm" style="width:100%;">Salvar parâmetros globais</button>
       </div>
     </div>
 
-    <div class="modal-footer" style="margin-top:16px;">
+    <div class="modal-footer" style="margin-top:4px;">
       <button class="btn btn-sm" style="margin-left:auto;" onclick="closeGlobalSettingsModal()">Fechar</button>
     </div>
   </div>
@@ -1169,39 +1250,39 @@ details.resumo-box pre {
 
 <!-- Modal Fechar Aplicação -->
 <div id="exitModal" class="modal-backdrop">
-  <div class="modal" style="max-width:490px;">
+  <div class="modal" style="max-width:490px;gap:12px;">
     <h2 style="display:flex;align-items:center;gap:8px;">
       <span>Fechar o AutoClipStream</span>
     </h2>
-    <p style="font-size:12.5px;color:var(--text);margin:8px 0 12px;line-height:1.5;">
+    <p style="font-size:12.5px;color:var(--text);margin:0;line-height:1.5;">
       Como você deseja proceder ao fechar esta janela da aplicação?
     </p>
 
-    <div style="background:var(--bg-input);border:1px solid var(--hairline-strong);border-radius:8px;padding:12px;margin-bottom:16px;">
+    <div style="background:var(--bg-input);border:1px solid var(--hairline-strong);border-radius:8px;padding:12px;">
       <div style="font-weight:600;font-size:12px;color:var(--accent);display:flex;align-items:center;gap:6px;margin-bottom:4px;">
-        <span>🌐</span> Acesso contínuo via Navegador Web
+        <span>Acesso contínuo via Navegador Web</span>
       </div>
       <div style="font-size:11.5px;color:var(--text-dim);line-height:1.4;">
         Se você mantiver o servidor aberto, as gravações de lives continuam normalmente em segundo plano.
         Você pode acessar e controlar tudo a qualquer momento pelo seu navegador (Edge, Chrome, Firefox):
       </div>
-      <div style="display:flex;align-items:center;gap:6px;margin-top:8px;">
-        <code id="exitModalUrl" style="background:var(--bg-card);padding:5px 8px;border-radius:4px;font-size:11px;color:var(--text);flex:1;border:1px solid var(--hairline);font-family:monospace;">http://127.0.0.1:8795</code>
+      <div style="display:flex;align-items:center;gap:6px;margin-top:8px;min-width:0;">
+        <code id="exitModalUrl" style="background:var(--bg-surface);padding:5px 8px;border-radius:4px;font-size:11px;color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--hairline);font-family:var(--font-mono);">http://127.0.0.1:8795</code>
         <button class="btn btn-sm" onclick="copyServerUrl()">Copiar</button>
         <button class="btn btn-sm" onclick="openServerInBrowser()">Abrir</button>
       </div>
-      <div id="exitModalNetworkUrl" style="font-size:10.5px;color:var(--text-dim);margin-top:6px;display:none;"></div>
+      <div id="exitModalNetworkUrl" style="font-size:10.5px;color:var(--text-dim);margin-top:6px;display:none;word-break:break-all;"></div>
     </div>
 
-    <div class="modal-footer" style="flex-direction:column;gap:8px;">
-      <div style="display:flex;gap:8px;width:100%;">
-        <button id="btnExitKeepServer" class="btn btn-primary" style="flex:1;padding:8px 10px;text-align:center;">
+    <div class="modal-footer" style="flex-direction:column;gap:8px;padding-top:2px;">
+      <div style="display:flex;gap:8px;width:100%;min-width:0;">
+        <button id="btnExitKeepServer" class="btn btn-primary btn-stacked">
           <div style="font-weight:600;">Manter Servidor Aberto</div>
-          <div style="font-size:10px;opacity:0.8;font-weight:normal;">Continua gravando em 2º plano</div>
+          <div style="font-size:10px;opacity:0.85;font-weight:normal;">Continua gravando em 2º plano</div>
         </button>
-        <button id="btnExitShutdownAll" class="btn btn-red" style="flex:1;padding:8px 10px;text-align:center;">
+        <button id="btnExitShutdownAll" class="btn btn-red btn-stacked">
           <div style="font-weight:600;">Encerrar Tudo</div>
-          <div style="font-size:10px;opacity:0.8;font-weight:normal;">Para gravações e desliga servidor</div>
+          <div style="font-size:10px;opacity:0.85;font-weight:normal;">Para gravações e desliga servidor</div>
         </button>
       </div>
       <button class="btn btn-ghost btn-sm" onclick="closeExitModal()" style="width:100%;">Cancelar e Continuar no App</button>
@@ -2343,39 +2424,139 @@ if (sideDelCb) {
   };
 }
 
+let _llamaPollTimer = null;
+
+function _renderLlamaProgressBar(label, percent, isError) {
+  const btn = document.getElementById('btnSetupLlamaCpp');
+  const wrap = document.getElementById('llamaProgressWrap');
+  const bar = document.getElementById('llamaProgressBar');
+  const lbl = document.getElementById('llamaProgressLabel');
+  if (btn) btn.style.display = 'none';
+  if (!wrap) return;
+
+  wrap.style.display = 'flex';
+  wrap.classList.toggle('is-error', Boolean(isError));
+  wrap.classList.toggle('is-loading', !isError);
+
+  if (bar) {
+    // Enquanto estiver em etapa sem percentual exato (ex: consultando API / extraindo), mantém faixa mínima visível
+    const widthPct = isError ? 100 : Math.max(8, Math.min(100, Number(percent) || 8));
+    bar.style.width = widthPct + '%';
+  }
+  if (lbl) {
+    lbl.textContent = label || (isError ? 'Erro — Clique para tentar novamente' : 'Iniciando...');
+  }
+  wrap.title = isError ? (label || 'Clique para tentar novamente') : (label || 'Instalando IA integrada...');
+}
+
+function _restoreLlamaButton(statusHtml, btnText) {
+  const btn = document.getElementById('btnSetupLlamaCpp');
+  const wrap = document.getElementById('llamaProgressWrap');
+  const txt = document.getElementById('llamacppStatusText');
+  if (wrap) {
+    wrap.style.display = 'none';
+    wrap.classList.remove('is-error', 'is-loading');
+  }
+  if (txt && statusHtml !== undefined) txt.innerHTML = statusHtml;
+  if (btn) {
+    btn.style.display = 'inline-flex';
+    btn.disabled = false;
+    if (btnText) btn.textContent = btnText;
+  }
+}
+
+function _applyLlamaStatus(res) {
+  const txt = document.getElementById('llamacppStatusText');
+  const modeTag = res.backend === 'cuda' ? 'GPU CUDA' : 'CPU';
+
+  if (res.installing) {
+    if (txt) {
+      txt.innerHTML = `<span style="color:#60a5fa;">● Instalando (${escapeHtml(modeTag)})...</span>`;
+    }
+    _renderLlamaProgressBar(res.progress || 'Baixando IA integrada...', res.percent, false);
+    _ensureLlamaPolling();
+    return;
+  }
+
+  if (res.error) {
+    if (txt) {
+      txt.innerHTML = `<span style="color:#f87171;">✖ ${escapeHtml(res.error)}</span>`;
+    }
+    _renderLlamaProgressBar('Erro ao instalar — Clique para tentar novamente', 100, true);
+    return;
+  }
+
+  if (res.running) {
+    _restoreLlamaButton(
+      `<span style="color:#4ade80;">● llama.cpp ativo (${escapeHtml(modeTag)})</span><br><span style="font-size:10px;">${escapeHtml(res.model_label || res.model_filename)}</span>`,
+      'IA Integrada Pronta',
+    );
+  } else if (res.installed && res.model_installed) {
+    _restoreLlamaButton(
+      `<span style="color:#60a5fa;">● Instalado (${escapeHtml(modeTag)})</span> · sobe automático ao analisar`,
+      'Iniciar IA Integrada',
+    );
+  } else {
+    _restoreLlamaButton(
+      `<span style="color:#fbbf24;">● Não baixado</span> (${escapeHtml(res.model_label || 'GGUF')})`,
+      'Instalar / Baixar IA Integrada',
+    );
+  }
+}
+
+function _ensureLlamaPolling() {
+  if (_llamaPollTimer) return;
+  _llamaPollTimer = setInterval(async () => {
+    try {
+      const st = await api('/api/llamacpp/status');
+      _applyLlamaStatus(st);
+      if (!st.installing) {
+        clearInterval(_llamaPollTimer);
+        _llamaPollTimer = null;
+        if (!st.error && st.installed && st.model_installed) {
+          showToast('IA Local integrada (llama.cpp) pronta!');
+        }
+      }
+    } catch (_) {
+      // Mantém o polling caso o servidor esteja ocupado momentaneamente
+    }
+  }, 1000);
+}
+
 async function checkLlamaCppStatus() {
   const txt = document.getElementById('llamacppStatusText');
-  const btn = document.getElementById('btnSetupLlamaCpp');
   if (!txt) return;
   try {
     const res = await api('/api/llamacpp/status');
-    const modeTag = res.backend === 'cuda' ? 'GPU CUDA' : 'CPU';
-    if (res.running) {
-      txt.innerHTML = `<span style="color:#4ade80;">● llama.cpp ativo (${escapeHtml(modeTag)})</span><br><span style="font-size:10px;">${escapeHtml(res.model_label || res.model_filename)}</span>`;
-      if (btn) btn.textContent = 'IA Integrada Pronta';
-    } else if (res.installed && res.model_installed) {
-      txt.innerHTML = `<span style="color:#60a5fa;">● Instalado (${escapeHtml(modeTag)})</span> · sobe automático ao analisar`;
-      if (btn) btn.textContent = 'Iniciar IA Integrada';
-    } else {
-      txt.innerHTML = `<span style="color:#fbbf24;">● Não baixado</span> (${escapeHtml(res.model_label || 'GGUF')})`;
-      if (btn) btn.textContent = 'Instalar / Baixar IA Integrada';
-    }
+    _applyLlamaStatus(res);
   } catch (_) {
     txt.textContent = 'Erro ao verificar llama.cpp.';
   }
 }
 
+async function startLlamaCppSetup() {
+  const txt = document.getElementById('llamacppStatusText');
+  if (txt) txt.innerHTML = '<span style="color:#60a5fa;">● Iniciando instalação...</span>';
+  _renderLlamaProgressBar('Iniciando instalação...', 4, false);
+  try {
+    await api('/api/llamacpp/setup', { method: 'POST', body: '{}' });
+    _ensureLlamaPolling();
+  } catch (err) {
+    const msg = err?.message || 'Falha ao iniciar instalação.';
+    if (txt) txt.innerHTML = `<span style="color:#f87171;">✖ ${escapeHtml(msg)}</span>`;
+    _renderLlamaProgressBar('Erro ao instalar — Clique para tentar novamente', 100, true);
+  }
+}
+
 const btnSetupLlama = document.getElementById('btnSetupLlamaCpp');
 if (btnSetupLlama) {
-  btnSetupLlama.onclick = async () => {
-    try {
-      btnSetupLlama.disabled = true;
-      showToast('Iniciando download/instalação do llama.cpp... Veja o console!');
-      await api('/api/llamacpp/setup', { method: 'POST', body: '{}' });
-      setTimeout(() => { checkLlamaCppStatus(); btnSetupLlama.disabled = false; }, 3000);
-    } catch (err) {
-      showToast(err.message);
-      btnSetupLlama.disabled = false;
+  btnSetupLlama.onclick = startLlamaCppSetup;
+}
+const wrapSetupLlama = document.getElementById('llamaProgressWrap');
+if (wrapSetupLlama) {
+  wrapSetupLlama.onclick = () => {
+    if (wrapSetupLlama.classList.contains('is-error')) {
+      startLlamaCppSetup();
     }
   };
 }

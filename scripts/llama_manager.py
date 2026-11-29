@@ -28,10 +28,42 @@ LLAMA_BIN_DIR = PROJECT_ROOT / "bin" / "llama"
 LLAMA_MODELS_DIR = PROJECT_ROOT / "models" / "gguf"
 LLAMA_SERVER_PORT = 8081
 LLAMA_SERVER_URL = f"http://127.0.0.1:{LLAMA_SERVER_PORT}"
-LLAMA_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+LLAMA_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
 
 _SERVER_LOCK = threading.Lock()
 _SERVER_PROC: subprocess.Popen[str] | None = None
+_INSTALL_LOCK = threading.Lock()
+_INSTALL_STATE: dict[str, Any] = {
+    "installing": False,
+    "progress": "",
+    "percent": 0,
+    "error": "",
+}
+
+
+def _set_install_state(
+    *,
+    installing: bool | None = None,
+    progress: str | None = None,
+    percent: int | None = None,
+    error: str | None = None,
+) -> None:
+    """Atualiza de forma thread-safe o estado do setup do llama.cpp."""
+    with _INSTALL_LOCK:
+        if installing is not None:
+            _INSTALL_STATE["installing"] = installing
+        if progress is not None:
+            _INSTALL_STATE["progress"] = progress
+        if percent is not None:
+            _INSTALL_STATE["percent"] = max(0, min(100, int(percent)))
+        if error is not None:
+            _INSTALL_STATE["error"] = error
+
+
+def get_install_state() -> dict[str, Any]:
+    """Retorna uma cópia do estado atual de instalação."""
+    with _INSTALL_LOCK:
+        return dict(_INSTALL_STATE)
 
 
 def get_llama_server_exe() -> Path | None:
@@ -69,6 +101,7 @@ def get_llamacpp_status() -> dict[str, Any]:
     model_path, model_info = get_recommended_gguf_path()
     running = is_llama_server_healthy(timeout=1.5)
     profile = detect_hardware_profile()
+    inst = get_install_state()
     return {
         "installed": exe is not None,
         "exe_path": str(exe) if exe else "",
@@ -80,6 +113,10 @@ def get_llamacpp_status() -> dict[str, Any]:
         "ngl": profile["recommended"]["llama_ngl"],
         "running": running,
         "url": f"{LLAMA_SERVER_URL}/v1",
+        "installing": inst["installing"],
+        "progress": inst["progress"],
+        "percent": inst["percent"],
+        "error": inst["error"],
     }
 
 
@@ -88,6 +125,7 @@ def _download_file(
     dest_path: Path,
     label: str,
     on_progress: Callable[[str], None] | None = None,
+    on_percent: Callable[[int, str], None] | None = None,
 ) -> Path:
     """Faz download atômico (.part -> final) reportando progresso percentual."""
     dest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -96,7 +134,8 @@ def _download_file(
         url,
         headers={"User-Agent": "AutoClipStream/1.0"},
     )
-    last_pct = -10
+    last_log_pct = -10
+    last_ui_pct = -1
     with urllib.request.urlopen(req, timeout=60) as resp:
         total = int(resp.headers.get("Content-Length") or 0)
         downloaded = 0
@@ -107,47 +146,58 @@ def _download_file(
                     break
                 fp.write(chunk)
                 downloaded += len(chunk)
-                if total > 0 and on_progress:
+                if total > 0:
                     pct = int((downloaded * 100) / total)
-                    if pct >= last_pct + 10:
-                        last_pct = pct
-                        mb_done = downloaded / (1024 * 1024)
-                        mb_tot = total / (1024 * 1024)
-                        on_progress(f"Baixando {label}: {pct}% ({mb_done:.1f}/{mb_tot:.1f} MB)")
+                    mb_done = downloaded / (1024 * 1024)
+                    mb_tot = total / (1024 * 1024)
+                    msg = f"Baixando {label}: {pct}% ({mb_done:.1f}/{mb_tot:.1f} MB)"
+                    if on_percent and pct >= last_ui_pct + 1:
+                        last_ui_pct = pct
+                        on_percent(pct, msg)
+                    if on_progress and pct >= last_log_pct + 10:
+                        last_log_pct = pct
+                        on_progress(msg)
     os.replace(str(tmp_path), str(dest_path))
     return dest_path
 
 
 def _pick_llama_release_assets(assets: list[dict[str, Any]], use_cuda: bool) -> list[dict[str, Any]]:
-    """Seleciona o ZIP binário do llama.cpp para Windows x64 (CUDA ou CPU)."""
-    selected: list[dict[str, Any]] = []
+    """Seleciona o ZIP binário do llama.cpp para Windows x64 (CUDA ou CPU).
+
+    Esquema de nomes atual (ggml-org/llama.cpp, tags bNNNN):
+      CPU:  llama-bNNNN-bin-win-cpu-x64.zip
+      CUDA: llama-bNNNN-bin-win-cuda-12.4-x64.zip  +  cudart-llama-bin-win-cuda-12.4-x64.zip
+    """
     if use_cuda:
+        # Prefere CUDA 12.x; qualquer win-cuda-xx.x-x64 serve como fallback
         cuda_zips = [
             a for a in assets
             if a.get("name", "").lower().endswith(".zip")
-            and "bin-win-cuda" in a.get("name", "").lower()
+            and "bin-win-cuda-" in a.get("name", "").lower()
             and "x64" in a.get("name", "").lower()
+            and not a.get("name", "").lower().startswith("cudart-")
         ]
-        # Prefere CUDA 12.4 quando disponível; caso contrário pega o primeiro CUDA win x64
-        cuda_12 = [a for a in cuda_zips if "cu12" in a["name"].lower() or "12." in a["name"].lower()]
+        cuda_12 = [a for a in cuda_zips if "-cuda-12." in a["name"].lower()]
         main_zip = cuda_12[0] if cuda_12 else (cuda_zips[0] if cuda_zips else None)
         if main_zip:
-            selected.append(main_zip)
-            # Releases CUDA do llama.cpp às vezes trazem cudart separado
-            cudarts = [
-                a for a in assets
-                if "cudart-llama-bin-win-cuda" in a.get("name", "").lower()
-                and "x64" in a.get("name", "").lower()
-            ]
-            if cudarts:
-                selected.append(cudarts[0])
-            return selected
+            # cudart companion que casa com a versão CUDA do main_zip escolhido (ex: -cuda-12.4-)
+            import re
 
-    # Fallback CPU (AVX2 x64)
-    for pattern in ("bin-win-avx2-x64", "bin-win-cpu-x64", "bin-win-x64"):
+            m = re.search(r"-cuda-(\d+\.\d+)-", main_zip["name"].lower())
+            cuda_tag = f"-cuda-{m.group(1)}-" if m else ""
+            cudart_zips = [
+                a for a in assets
+                if a.get("name", "").lower().startswith("cudart-llama-bin-win-cuda-")
+                and "x64" in a.get("name", "").lower()
+                and (not cuda_tag or cuda_tag in a["name"].lower())
+            ]
+            return [main_zip] + (cudart_zips[:1] if cudart_zips else [])
+
+    # CPU: bin-win-cpu-x64 (esquema novo) ou padrões legacy por compatibilidade
+    for pattern in ("bin-win-cpu-x64", "bin-win-avx2-x64", "bin-win-x64"):
         for a in assets:
             name = a.get("name", "").lower()
-            if name.endswith(".zip") and pattern in name:
+            if name.endswith(".zip") and pattern in name and "cudart" not in name:
                 return [a]
     return []
 
@@ -158,34 +208,54 @@ def install_llama_binary(on_progress: Callable[[str], None] | None = None) -> Pa
     if existing is not None:
         return existing
 
+    def _progress(msg: str, pct: int | None = None) -> None:
+        _set_install_state(progress=msg, percent=pct)
+        if on_progress:
+            on_progress(msg)
+
     profile = detect_hardware_profile()
     use_cuda = profile["recommended"]["llama_backend"] == "cuda"
-    if on_progress:
-        on_progress(f"Consultando release oficial do llama.cpp ({'CUDA' if use_cuda else 'CPU'})...")
+    _progress(f"Consultando release oficial do llama.cpp ({'CUDA' if use_cuda else 'CPU'})...", 2)
 
     req = urllib.request.Request(
         LLAMA_RELEASES_API,
         headers={"User-Agent": "AutoClipStream/1.0", "Accept": "application/vnd.github+json"},
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
-        release = json.loads(resp.read().decode("utf-8"))
+        releases = json.loads(resp.read().decode("utf-8"))
 
-    assets = release.get("assets", [])
-    chosen = _pick_llama_release_assets(assets, use_cuda=use_cuda)
-    if not chosen and use_cuda:
-        if on_progress:
-            on_progress("Asset CUDA não encontrado nesta release; usando build CPU AVX2...")
-        chosen = _pick_llama_release_assets(assets, use_cuda=False)
+    # A API agora retorna uma lista; a tag /releases/latest pode estar vazia.
+    # Percorre as releases mais recentes até encontrar uma com assets binários.
+    if isinstance(releases, dict):
+        releases = [releases]
+
+    chosen: list[dict[str, Any]] = []
+    for release in releases:
+        assets = release.get("assets", [])
+        chosen = _pick_llama_release_assets(assets, use_cuda=use_cuda)
+        if not chosen and use_cuda:
+            chosen = _pick_llama_release_assets(assets, use_cuda=False)
+            if chosen:
+                _progress("Asset CUDA não encontrado; usando build CPU AVX2...", 4)
+        if chosen:
+            break
 
     if not chosen:
-        raise RuntimeError("Não foi possível localizar o binário Windows x64 na release do llama.cpp.")
+        raise RuntimeError(
+            "Não foi possível localizar o binário Windows x64 nas releases recentes do llama.cpp."
+        )
 
     LLAMA_BIN_DIR.mkdir(parents=True, exist_ok=True)
     for asset in chosen:
         zip_path = LLAMA_BIN_DIR / asset["name"]
-        _download_file(asset["browser_download_url"], zip_path, asset["name"], on_progress=on_progress)
-        if on_progress:
-            on_progress(f"Extraindo {asset['name']}...")
+        _download_file(
+            asset["browser_download_url"],
+            zip_path,
+            asset["name"],
+            on_progress=lambda m: _progress(m),
+            on_percent=lambda pct, m: _set_install_state(progress=m, percent=5 + int(pct * 0.12)),
+        )
+        _progress(f"Extraindo {asset['name']}...", 18)
         with zipfile.ZipFile(zip_path, "r") as zf:
             zf.extractall(LLAMA_BIN_DIR)
         zip_path.unlink(missing_ok=True)
@@ -193,8 +263,7 @@ def install_llama_binary(on_progress: Callable[[str], None] | None = None) -> Pa
     exe = get_llama_server_exe()
     if exe is None:
         raise RuntimeError("Arquivo llama-server.exe não encontrado após extração.")
-    if on_progress:
-        on_progress(f"llama.cpp instalado com sucesso em {exe.parent}")
+    _progress(f"llama.cpp instalado com sucesso em {exe.parent}", 20)
     return exe
 
 
@@ -205,9 +274,73 @@ def install_recommended_gguf(on_progress: Callable[[str], None] | None = None) -
         return model_path
 
     url = f"https://huggingface.co/{model_info['repo']}/resolve/main/{model_info['filename']}?download=true"
+    msg_start = f"Iniciando download do modelo {model_info['label']}..."
+    _set_install_state(progress=msg_start, percent=22)
     if on_progress:
-        on_progress(f"Iniciando download do modelo {model_info['label']}...")
-    return _download_file(url, model_path, model_info["filename"], on_progress=on_progress)
+        on_progress(msg_start)
+
+    return _download_file(
+        url,
+        model_path,
+        model_info["filename"],
+        on_progress=on_progress,
+        on_percent=lambda pct, m: _set_install_state(progress=m, percent=22 + int(pct * 0.72)),
+    )
+
+
+def _execute_llamacpp_setup(on_progress: Callable[[str], None] | None = None) -> None:
+    """Worker interno do setup completo do llama.cpp."""
+    def _log(msg: str) -> None:
+        if on_progress:
+            on_progress(msg)
+
+    try:
+        install_llama_binary(on_progress=_log)
+        install_recommended_gguf(on_progress=_log)
+        _set_install_state(progress="Iniciando servidor local llama.cpp...", percent=95)
+        ensure_llama_server_running(on_progress=_log)
+        _set_install_state(
+            installing=False,
+            progress="IA Local integrada (llama.cpp) pronta para uso!",
+            percent=100,
+            error="",
+        )
+        _log("IA Local integrada (llama.cpp) pronta para uso!")
+    except Exception as exc:
+        err_msg = str(exc) or "Erro desconhecido no setup do llama.cpp."
+        _set_install_state(installing=False, progress="", percent=0, error=err_msg)
+        _log(f"ERRO no setup llama.cpp: {err_msg}")
+
+
+def run_llamacpp_setup(on_progress: Callable[[str], None] | None = None) -> bool:
+    """Executa instalação completa de forma síncrona. Retorna False se já estiver rodando."""
+    with _INSTALL_LOCK:
+        if _INSTALL_STATE["installing"]:
+            return False
+        _INSTALL_STATE["installing"] = True
+        _INSTALL_STATE["error"] = ""
+        _INSTALL_STATE["percent"] = 2
+        _INSTALL_STATE["progress"] = "Preparando instalação da IA integrada..."
+    _execute_llamacpp_setup(on_progress=on_progress)
+    return True
+
+
+def start_llamacpp_setup_async(on_progress: Callable[[str], None] | None = None) -> bool:
+    """Agenda instalação em thread background garantindo installing=True antes de retornar."""
+    with _INSTALL_LOCK:
+        if _INSTALL_STATE["installing"]:
+            return False
+        _INSTALL_STATE["installing"] = True
+        _INSTALL_STATE["error"] = ""
+        _INSTALL_STATE["percent"] = 2
+        _INSTALL_STATE["progress"] = "Preparando instalação da IA integrada..."
+    threading.Thread(
+        target=_execute_llamacpp_setup,
+        kwargs={"on_progress": on_progress},
+        daemon=True,
+        name="llamacpp-setup",
+    ).start()
+    return True
 
 
 def ensure_llama_server_running(

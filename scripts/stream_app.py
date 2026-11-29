@@ -2215,24 +2215,15 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
 
     def _handle_llamacpp_setup(self) -> None:
-        def _worker() -> None:
-            try:
-                from llama_manager import (
-                    ensure_llama_server_running,
-                    install_llama_binary,
-                    install_recommended_gguf,
-                )
+        from llama_manager import start_llamacpp_setup_async
 
-                log_fn = lambda msg: append_log("LLAMA", msg)
-                install_llama_binary(on_progress=log_fn)
-                install_recommended_gguf(on_progress=log_fn)
-                ensure_llama_server_running(on_progress=log_fn)
-                append_log("LLAMA", "IA Local integrada (llama.cpp) pronta para uso!")
-            except Exception as exc:
-                append_log("LLAMA", f"ERRO no setup llama.cpp: {exc}")
-
-        threading.Thread(target=_worker, daemon=True).start()
-        self._send_json(HTTPStatus.OK, {"ok": True, "message": "Instalação do llama.cpp iniciada em segundo plano. Acompanhe no console."})
+        started = start_llamacpp_setup_async(on_progress=lambda msg: append_log("LLAMA", msg))
+        msg = (
+            "Instalação do llama.cpp iniciada em segundo plano. Acompanhe no console."
+            if started
+            else "Instalação do llama.cpp já está em andamento."
+        )
+        self._send_json(HTTPStatus.OK, {"ok": True, "started": started, "message": msg})
 
     def _handle_ollama_status(self) -> None:
         cfg = load_channels_config()
