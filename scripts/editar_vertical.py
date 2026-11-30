@@ -115,21 +115,28 @@ COLOR_PILL_SHADOW = (0, 0, 0, 115)
 
 
 def resolve_poppins_black_path() -> Path:
-    """Localiza Poppins-Black.ttf instalada no Windows."""
+    """Locates Poppins-Black.ttf or falls back to standard Windows bold/black fonts."""
+    win_fonts = Path(r"C:\Windows\Fonts")
+    user_fonts = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts"
     candidates = [
-        Path(r"C:\Windows\Fonts\Poppins-Black.ttf"),
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts" / "Poppins-Black.ttf",
+        _SCRIPTS_DIR / "assets" / "fonts" / "Poppins-Black.ttf",
+        win_fonts / "Poppins-Black.ttf",
+        user_fonts / "Poppins-Black.ttf",
+        win_fonts / "seguibl.ttf",
+        win_fonts / "ariblk.ttf",
+        win_fonts / "impact.ttf",
+        win_fonts / "arialbd.ttf",
     ]
     for candidate in candidates:
         if candidate.is_file():
             return candidate
     raise FileNotFoundError(
-        "Fonte obrigatória Poppins-Black.ttf não encontrada em C:\\Windows\\Fonts nem no usuário."
+        "Nenhuma fonte impact/black encontrada (Poppins-Black.ttf, seguibl.ttf ou ariblk.ttf)."
     )
 
 
 def get_ass_font_name(font_path: Path) -> str:
-    """Extrai o nome exato de família/estilo para que o libass selecione Poppins Black."""
+    """Extrai o nome exato de família/estilo para que o libass selecione a fonte."""
     font = ImageFont.truetype(str(font_path), 40)
     family, style = font.getname()
     if style and style.strip().lower() not in ("regular", "normal"):
@@ -137,14 +144,78 @@ def get_ass_font_name(font_path: Path) -> str:
     return family.strip()
 
 
-def resolve_preset(canal: str, clip: dict[str, Any]) -> dict[str, tuple[int, int, int, int]]:
-    """Carrega coordenadas calibradas do canal e aplica eventuais overrides do clipe."""
+def _scale_rect_1080(rect: tuple[int, int, int, int], src_w: int, src_h: int) -> tuple[int, int, int, int]:
+    if src_w == 1920 and src_h == 1080:
+        return rect
+    rx, ry, rw, rh = rect
+    sx = src_w / 1920.0
+    sy = src_h / 1080.0
+    return (
+        max(0, int(round(rx * sx))),
+        max(0, int(round(ry * sy))),
+        max(2, int(round(rw * sx))),
+        max(2, int(round(rh * sy))),
+    )
+
+
+def _default_preset_for_position(cam_pos: str, src_w: int, src_h: int) -> dict[str, tuple[int, int, int, int]]:
+    """Generates clean default 16:9->9:16 crop regions scaled to actual video dimensions."""
+    pos = (cam_pos or "top_right").strip().lower()
+    cam_presets_1080: dict[str, tuple[int, int, int, int]] = {
+        "top_right": (1460, 40, 440, 280),
+        "top_left": (20, 40, 440, 280),
+        "bottom_right": (1460, 740, 440, 300),
+        "bottom_left": (20, 740, 440, 300),
+        "center": (560, 180, 800, 620),
+    }
+    cam = cam_presets_1080.get(pos, cam_presets_1080["top_right"])
+    cx, cy, cw, ch = cam
+    cam_zoom = (cx + int(cw * 0.1), cy + int(ch * 0.08), int(cw * 0.8), int(ch * 0.84))
+    game = (330, 80, 1260, 960)
+    return {
+        "cam": _scale_rect_1080(cam, src_w, src_h),
+        "cam_zoom": _scale_rect_1080(cam_zoom, src_w, src_h),
+        "game": _scale_rect_1080(game, src_w, src_h),
+    }
+
+
+def _load_saved_channel_preset(canal: str) -> dict[str, Any] | None:
+    try:
+        from config import load_channels_config, sanitize_channel_name
+
+        safe = sanitize_channel_name(canal)
+        for ch in load_channels_config().get("canais", []):
+            if isinstance(ch, dict) and sanitize_channel_name(str(ch.get("nome") or "")) == safe:
+                vp = ch.get("vertical_preset")
+                if isinstance(vp, dict):
+                    return vp
+    except Exception:
+        pass
+    return None
+
+
+def resolve_preset(
+    canal: str,
+    clip: dict[str, Any],
+    src_w: int = 1920,
+    src_h: int = 1080,
+) -> dict[str, tuple[int, int, int, int]]:
+    """Loads calibrated channel coordinates with saved-config and universal fallbacks."""
     key = re.sub(r"[^a-z0-9]", "", (canal or "").lower())
-    base = STREAMER_PRESETS.get(key)
-    if not base:
-        raise ValueError(
-            f"Canal '{canal}' sem preset calibrado. Disponíveis: {', '.join(STREAMER_PRESETS)}"
-        )
+    saved_vp = _load_saved_channel_preset(canal)
+    known = STREAMER_PRESETS.get(key)
+
+    if known:
+        base = {k: _scale_rect_1080(v, src_w, src_h) for k, v in known.items()}
+    else:
+        cam_pos = str(clip.get("cam_position") or (saved_vp or {}).get("cam_position") or "top_right")
+        base = _default_preset_for_position(cam_pos, src_w, src_h)
+
+    if saved_vp:
+        for k, target_k in (("cam_crop", "cam"), ("cam_zoom_crop", "cam_zoom"), ("game_crop", "game")):
+            raw_v = saved_vp.get(k)
+            if isinstance(raw_v, (list, tuple)) and len(raw_v) == 4:
+                base[target_k] = tuple(int(v) for v in raw_v)  # type: ignore[assignment]
 
     def _rect(override_key: str, fallback: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
         raw = clip.get(override_key)
@@ -154,9 +225,16 @@ def resolve_preset(canal: str, clip: dict[str, Any]) -> dict[str, tuple[int, int
             raise ValueError(f"'{override_key}' deve conter 4 inteiros [x, y, w, h].")
         return tuple(int(v) for v in raw)  # type: ignore[return-value]
 
+    cam_rect = _rect("cam_crop", base["cam"])
+    if clip.get("cam_crop") is not None and clip.get("cam_zoom_crop") is None:
+        cx, cy, cw, ch = cam_rect
+        default_zoom = (cx + max(0, int(cw * 0.08)), cy + max(0, int(ch * 0.06)), max(2, int(cw * 0.84)), max(2, int(ch * 0.88)))
+    else:
+        default_zoom = base["cam_zoom"]
+
     return {
-        "cam": _rect("cam_crop", base["cam"]),
-        "cam_zoom": _rect("cam_zoom_crop", base["cam_zoom"]),
+        "cam": cam_rect,
+        "cam_zoom": _rect("cam_zoom_crop", default_zoom),
         "game": _rect("game_crop", base["game"]),
     }
 
@@ -349,18 +427,26 @@ def render_watermark_png(
 
 
 def load_whisper_model():
-    """Carrega faster-whisper em CUDA com fallback automático para CPU."""
+    """Carrega faster-whisper usando perfil de hardware com fallback para CPU."""
     from faster_whisper import WhisperModel
+    from config import load_channels_config
+    from hardware_profile import resolve_whisper_settings
 
-    if WHISPER_DEVICE == "cuda":
-        try:
-            print(f"Carregando faster-whisper '{WHISPER_MODEL}' em CUDA ({WHISPER_COMPUTE_TYPE})...")
-            return WhisperModel(WHISPER_MODEL, device="cuda", compute_type=WHISPER_COMPUTE_TYPE)
-        except Exception as err:
-            print(f"[AVISO] CUDA indisponível ({err}). Usando CPU (int8)...")
+    padroes = load_channels_config().get("padroes", {})
+    rec_model, rec_device, rec_compute = resolve_whisper_settings(padroes)
+    model_name = rec_model or WHISPER_MODEL
+    device = (rec_device or WHISPER_DEVICE or "cpu").lower()
 
-    print(f"Carregando faster-whisper '{WHISPER_MODEL}' em CPU (int8)...")
-    return WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
+    if device == "cuda":
+        for ctype in (rec_compute if rec_compute != "auto" else "float16", "float16", "int8"):
+            try:
+                print(f"Carregando faster-whisper '{model_name}' em CUDA ({ctype})...")
+                return WhisperModel(model_name, device="cuda", compute_type=ctype)
+            except Exception as err:
+                print(f"[AVISO] CUDA ({ctype}) indisponível ({err}).")
+
+    print(f"Carregando faster-whisper '{model_name}' em CPU (int8)...")
+    return WhisperModel(model_name, device="cpu", compute_type="int8")
 
 
 def _apply_word_corrections(
@@ -784,32 +870,42 @@ def render_vertical_clip(
     src_dur = float(info.get("duration") or 0.0)
     has_audio = len(info.get("audios") or []) > 0
 
-    in_seg = max(0.0, float(clip["in_seg"]))
-    out_seg = min(src_dur, float(clip["out_seg"])) if src_dur > 0 else float(clip["out_seg"])
+    in_seg = max(0.0, float(clip.get("in_seg", 0.0)))
+    raw_out = clip.get("out_seg")
+    out_seg = min(src_dur, float(raw_out)) if (raw_out is not None and src_dur > 0) else (float(raw_out) if raw_out is not None else src_dur)
     duration = round(out_seg - in_seg, 3)
-    if duration < 10.0 - 1e-3:
+    if duration < 3.0 - 1e-3:
         raise ValueError(
-            f"Clipe '{clip.get('id')}' tem duração {duration:.2f}s (mínimo obrigatório é 10s)."
+            f"Clipe '{clip.get('id')}' tem duração {duration:.2f}s (mínimo é 3s)."
         )
-    if duration > 90.0 + 1e-3:
+    if duration > 180.0 + 1e-3:
         raise ValueError(
-            f"Clipe '{clip.get('id')}' tem duração {duration:.2f}s (máximo permitido é 90s)."
+            f"Clipe '{clip.get('id')}' tem duração {duration:.2f}s (máximo permitido é 180s)."
         )
 
-    presets = resolve_preset(str(clip["canal"]), clip)
+    presets = resolve_preset(str(clip["canal"]), clip, src_w=src_w, src_h=src_h)
     segments = _normalize_segments(clip.get("segmentos_visuais"), duration)
     primary_layout = segments[0]["modo"]
 
-    headline_lines = list(clip["headline"])
+    headline_lines = list(clip.get("headline") or [])
+    if not headline_lines:
+        headline_lines = [str(clip.get("id") or "DESTAQUE")]
     headline_style = str(clip.get("headline_estilo", "solta"))
-    headline_dur = min(duration, max(5.0, float(clip.get("headline_duracao_seg", 7.0))))
-    watermark_text = str(clip.get("watermark", "@user"))
+    headline_dur = min(duration, max(3.0, float(clip.get("headline_duracao_seg", 7.0))))
+    watermark_text = str(clip.get("watermark", "@AutoClipStream"))
     accent_color = str(clip.get("legenda_cor", "amarelo"))
+    legenda_ativada = bool(clip.get("legenda_ativada", True))
     clip_id = str(clip["id"])
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_mp4 = out_dir / f"{clip_id}.mp4"
-    out_meta = out_dir / f"{clip_id}.meta.json"
+    custom_out = clip.get("output_path")
+    if custom_out:
+        out_mp4 = Path(str(custom_out))
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        out_meta = out_mp4.with_suffix(".meta.json")
+    else:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_mp4 = out_dir / f"{clip_id}.mp4"
+        out_meta = out_dir / f"{clip_id}.meta.json"
 
     with tempfile.TemporaryDirectory(prefix=f"helix_{clip_id}_") as tmp:
         tmp_dir = Path(tmp)
@@ -825,16 +921,19 @@ def render_vertical_clip(
         render_headline_png(headline_lines, headline_style, primary_layout, poppins_path, headline_png)
         render_watermark_png(watermark_text, primary_layout, poppins_path, watermark_png)
 
-        print(f"[{clip_id}] Transcrevendo palavras ({duration:.2f}s)...")
-        words = transcribe_clip_words(
-            src_video,
-            in_seg,
-            duration,
-            whisper_model,
-            tmp_dir,
-            correcoes=clip.get("correcoes_legenda"),
-        )
-        print(f"[{clip_id}] {len(words)} palavras cronometradas.")
+        if legenda_ativada:
+            print(f"[{clip_id}] Transcrevendo palavras ({duration:.2f}s)...")
+            words = transcribe_clip_words(
+                src_video,
+                in_seg,
+                duration,
+                whisper_model,
+                tmp_dir,
+                correcoes=clip.get("correcoes_legenda"),
+            )
+            print(f"[{clip_id}] {len(words)} palavras cronometradas.")
+        else:
+            words = []
         generate_pop_ass(words, accent_color, primary_layout, ass_font_name, ass_path)
 
         loudnorm_filter = build_loudnorm_filter(src_video, in_seg, duration) if has_audio else ""
@@ -850,6 +949,8 @@ def render_vertical_clip(
             has_audio=has_audio,
         )
         filter_script.write_text(fg_text, encoding="utf-8")
+
+        filter_inline = fg_text.replace("\n", "")
 
         def _run_encode(codec: str) -> subprocess.CompletedProcess[str]:
             v_args = (
@@ -898,8 +999,8 @@ def render_vertical_clip(
                 f"{duration + 0.5:.3f}",
                 "-i",
                 str(watermark_png),
-                "-filter_complex_script",
-                str(filter_script),
+                "-filter_complex",
+                filter_inline,
                 "-map",
                 "[vout]",
                 *a_args,
@@ -968,11 +1069,12 @@ def process_spec(spec_path: Path, encoder: str = "auto") -> list[Path]:
     if not clips:
         raise ValueError("Especificação não possui itens em 'clips'.")
 
-    out_dir = Path(data["output_dir"])
+    out_dir = Path(data.get("output_dir") or spec_path.parent)
     poppins_path = resolve_poppins_black_path()
     ass_font_name = get_ass_font_name(poppins_path)
 
-    whisper_model = load_whisper_model()
+    needs_whisper = any(bool(c.get("legenda_ativada", True)) for c in clips)
+    whisper_model = load_whisper_model() if needs_whisper else None
     rendered: list[Path] = []
     try:
         for clip in clips:
@@ -986,7 +1088,8 @@ def process_spec(spec_path: Path, encoder: str = "auto") -> list[Path]:
             )
             rendered.append(mp4)
     finally:
-        del whisper_model
+        if whisper_model is not None:
+            del whisper_model
         gc.collect()
 
     return rendered

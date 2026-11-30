@@ -85,12 +85,12 @@ def score_audio(video_path: Path) -> float:
         return 30.0
 
 
-def score_audio_peaks(video_path: Path, segment_seconds: int = 10) -> list[dict[str, Any]]:
-    """Detecta picos de volume por segmento de N segundos dentro do bloco.
-
-    Retorna lista de {'segundo': float, 'score': float} para cada janela de tempo
-    com score acima de 50 — útil para localizar o momento exato dentro do bloco.
-    """
+def score_audio_peaks(
+    video_path: Path,
+    segment_seconds: int = 10,
+    min_score: float = 50.0,
+) -> list[dict[str, Any]]:
+    """Detecta níveis de volume RMS por segmento de N segundos dentro do bloco."""
     cmd = [
         get_ffmpeg_bin(),
         "-hide_banner",
@@ -115,16 +115,58 @@ def score_audio_peaks(video_path: Path, segment_seconds: int = 10) -> list[dict[
             m_ts = re.search(r"pts_time:([\d.]+)", line)
             if m_ts:
                 current_ts = float(m_ts.group(1))
-            m_rms = re.search(r"RMS_level=([-\d.]+)", line)
+            m_rms = re.search(r"RMS_level=([-\w.]+)", line)
             if m_rms and current_ts is not None:
-                rms = float(m_rms.group(1))
+                try:
+                    rms = float(m_rms.group(1))
+                except ValueError:
+                    rms = -60.0
+                if rms != rms or rms < -60.0:
+                    rms = -60.0
                 # Mapeia -50 dB -> 0, -6 dB -> 100
                 score = max(0.0, min(100.0, (rms + 50) / 44 * 100))
-                if score >= 50:
+                if score >= min_score:
                     peaks.append({"segundo": round(current_ts, 2), "score": round(score, 1)})
         return peaks
     except Exception:
         return []
+
+
+def _build_timeline_series(
+    audio_samples: list[dict[str, Any]],
+    text_peaks: list[dict[str, Any]],
+    chat_peaks: list[dict[str, Any]],
+    visual_moments: list[dict[str, Any]],
+    duration_sec: float,
+    bin_seconds: int = 15,
+) -> list[dict[str, Any]]:
+    """Aggregates multimodal emotion signals into uniform time buckets for UI plotting."""
+    max_t = max(
+        duration_sec,
+        max((float(p.get("segundo", 0)) for p in audio_samples), default=0.0),
+        max((float(p.get("segundo", 0)) for p in text_peaks), default=0.0),
+        max((float(p.get("segundo", 0)) for p in chat_peaks), default=0.0),
+        max((float(p.get("segundo", 0)) for p in visual_moments), default=0.0),
+    )
+    total_bins = max(1, min(120, int(max_t // bin_seconds) + 1))
+    series: list[dict[str, Any]] = [
+        {"t": i * bin_seconds, "audio": 0.0, "text": 0.0, "chat": 0.0, "visual": 0.0}
+        for i in range(total_bins)
+    ]
+
+    def _fill(items: list[dict[str, Any]], field: str) -> None:
+        for item in items:
+            sec = max(0.0, float(item.get("segundo", 0.0)))
+            idx = min(total_bins - 1, int(sec // bin_seconds))
+            val = round(float(item.get("score", 0.0)), 1)
+            if val > series[idx][field]:
+                series[idx][field] = val
+
+    _fill(audio_samples, "audio")
+    _fill(text_peaks, "text")
+    _fill(chat_peaks, "chat")
+    _fill(visual_moments, "visual")
+    return series
 
 
 # ==============================================================================
@@ -513,7 +555,8 @@ def analyze_block(
 
     # --- Audio ---
     audio_score = score_audio(video_path)
-    audio_peaks = score_audio_peaks(video_path)
+    audio_timeline = score_audio_peaks(video_path, min_score=0.0)
+    audio_peaks = [p for p in audio_timeline if p["score"] >= 50.0]
 
     # --- Transcript ---
     text_score = 0.0
@@ -696,7 +739,9 @@ def analyze_block(
                 "descricao": desc[:100],
             })
 
-    # --- Plugins (OCR na tela, Gemma Vision, etc) ---
+    # --- Plugins (Scene Change, OCR na tela, Gemma Vision, etc) ---
+    plugin_moments: list[dict[str, Any]] = []
+    visual_score = 0.0
     try:
         from plugins import PluginManager
         pm = PluginManager()
@@ -708,19 +753,39 @@ def analyze_block(
                 frames_list = sorted(f_dir.glob(f"*{stem}*.jpg"))
                 if frames_list:
                     break
+        plugin_cfg = dict(config or {})
+        if jogo:
+            plugin_cfg["jogo"] = jogo
+        full_transcript_txt = " ".join(str(s.get("text", "")) for s in transcript_segs)
         p_moments = pm.run_all(
             canal=canal,
             video_path=video_path,
             frames=frames_list,
-            transcript_text=transcript_text if "transcript_text" in locals() else "",
-            config=config,
+            transcript_text=full_transcript_txt,
+            config=plugin_cfg,
         )
         for pm_item in p_moments:
+            plugin_moments.append(pm_item)
             momentos.append(pm_item)
             if pm_item.get("score", 0) > final_score:
                 final_score = round(max(final_score, pm_item["score"] * 0.9), 1)
+        if plugin_moments:
+            visual_score = round(max(float(m.get("score", 0.0)) for m in plugin_moments), 1)
     except Exception:
         pass
+
+    duration_sec = 0.0
+    if transcript_segs:
+        duration_sec = max(float(s.get("end", 0.0)) for s in transcript_segs)
+    if audio_timeline:
+        duration_sec = max(duration_sec, max(float(p.get("segundo", 0.0)) for p in audio_timeline))
+    timeline_series = _build_timeline_series(
+        audio_timeline,
+        text_peaks,
+        chat_peaks,
+        plugin_moments,
+        duration_sec,
+    )
 
     # Remove duplicatas próximas (< 10s de distância), mantém maior score
     momentos.sort(key=lambda x: x["segundo"])
@@ -737,11 +802,14 @@ def analyze_block(
         "audio_score": audio_score,
         "text_score": text_score,
         "chat_score": chat_score,
+        "visual_score": visual_score,
         "chat_lang": chat_lang,
         "ai_score": ai_score,
+        "duration_sec": round(duration_sec, 1),
         "resumo_bloco": resumo_bloco_ai,
         "estado_atual": estado_atual_ai,
         "momentos": deduped,
+        "timeline_series": timeline_series,
         "video": video_path.name,
         "canal": canal,
     }

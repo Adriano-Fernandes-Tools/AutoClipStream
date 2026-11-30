@@ -1,5 +1,11 @@
 # Changelog
 
+## Versao 1.1.0
+- Plugins multimodais integrados: deteccao de mudancas de cena via FFmpeg (`scene_detector.py`), OCR nativo do Windows com filtros especificos por jogo (GTA, Fortnite, FPS, LoL) e suporte ao `llama.cpp` no plugin de visao, sempre com timestamps reais.
+- Nova aba "Clipes & Analytics" na interface web com Mini Player HTML5 (streaming HTTP 206 + toggle de legenda WebVTT) e Dashboard interativo de picos de emocao (Audio, Transcricao, Chat IRC e Visao/Cenas).
+- Estudio Vertical 9:16 integrado na UI (`editar_vertical.py`): calibracao visual interativa da Webcam e Gameplay sobre quadro real da live, fallback de fontes e presets universais para qualquer canal novo.
+- Novos exportadores de timeline em `04_para_edicao/`: DaVinci Resolve (CMX 3600 `.edl` com marcadores `* LOC:`) e CapCut Desktop (`draft_content.json` + `draft_meta_info.json`).
+
 ## Versao 1.0.2
 - Controle rigoroso de instancia unica via Mutex do Windows: abrir o app pelo Iniciar ou pela bandeja foca a janela existente em vez de abrir outra instancia.
 - Fluxo de auto-atualizacao corrigido: fecha a janela antiga, aguarda o encerramento do processo antes de instalar e oculta janelas de prompt durante o reinicio.

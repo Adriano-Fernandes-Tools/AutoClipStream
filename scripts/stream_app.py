@@ -24,6 +24,7 @@ import json
 import logging
 import multiprocessing
 import os
+import re
 import runpy
 import shutil
 import signal
@@ -1114,12 +1115,16 @@ def _scan_channel_lotes(channel_dir: Path) -> tuple[list[dict[str, Any]], list[d
             if not lote_dir.is_dir():
                 continue
             xmls = sorted(p.name for p in lote_dir.glob("*.xml"))
+            edls = sorted(p.name for p in lote_dir.glob("*.edl"))
+            has_capcut = (lote_dir / f"capcut_draft_{lote_dir.name}" / "draft_content.json").exists()
             cortes_lote_dir = dir_cortes / lote_dir.name
             lotes_edicao.append(
                 {
                     "lote_id": lote_dir.name,
                     "videos_count": _count_videos(lote_dir),
                     "xml_files": xmls,
+                    "edl_files": edls,
+                    "has_capcut": has_capcut,
                     "resumo_exists": (lote_dir / "resumo_lote.md").exists(),
                     "cortes_count": _count_videos(cortes_lote_dir),
                 }
@@ -1241,6 +1246,7 @@ def build_state_payload() -> dict[str, Any]:
                 ),
                 "motor": str((entry or {}).get("motor") or "auto"),
                 "cookies": str((entry or {}).get("cookies") or ""),
+                "vertical_preset": (entry or {}).get("vertical_preset") if isinstance((entry or {}).get("vertical_preset"), dict) else None,
                 "in_config": in_config,
                 "recording": recording,
                 "recording_since": rec_since,
@@ -1517,6 +1523,31 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 self._handle_browse_folder()
                 return
 
+            if path == "/api/media":
+                qs = urllib.parse.parse_qs(parsed.query)
+                self._handle_media_stream(qs)
+                return
+
+            if path == "/api/clips/list":
+                qs = urllib.parse.parse_qs(parsed.query)
+                self._handle_clips_list(qs)
+                return
+
+            if path == "/api/clips/vtt":
+                qs = urllib.parse.parse_qs(parsed.query)
+                self._handle_clips_vtt(qs)
+                return
+
+            if path == "/api/channel/analytics":
+                qs = urllib.parse.parse_qs(parsed.query)
+                self._handle_channel_analytics(qs)
+                return
+
+            if path == "/api/channel/frame":
+                qs = urllib.parse.parse_qs(parsed.query)
+                self._handle_channel_frame(qs)
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint não encontrado."})
         except Exception as exc:
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
@@ -1568,11 +1599,20 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             if path == "/api/finalize":
                 self._handle_finalize(body)
                 return
+            if path == "/api/lote/export-timeline":
+                self._handle_lote_export_timeline(body)
+                return
             if path == "/api/lote/auto-analyze":
                 self._handle_lote_auto_analyze(body)
                 return
             if path == "/api/cut":
                 self._handle_cut(body)
+                return
+            if path == "/api/clips/delete":
+                self._handle_clips_delete(body)
+                return
+            if path == "/api/clips/render-vertical":
+                self._handle_clips_render_vertical(body)
                 return
             if path == "/api/channel/estado":
                 self._handle_save_estado(body)
@@ -1698,6 +1738,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                         "ai_api_key",
                         "ai_local_url",
                         "output_dir",
+                        "vertical_preset",
                     ):
                         if k not in novo_item and k in existing:
                             novo_item[k] = existing[k]
@@ -2542,6 +2583,393 @@ class StreamAppHandler(BaseHTTPRequestHandler):
         _save_channels_config(cfg)
         append_log("APP", f"Jogo/Categoria de '{channel}' alterado para: '{jogo or 'Geral'}'.", channel=channel)
         self._send_json(HTTPStatus.OK, {"ok": True, "channel": channel, "jogo": jogo})
+
+    def _handle_media_stream(self, qs: dict[str, list[str]]) -> None:
+        raw_path = (qs.get("path") or [""])[0].strip()
+        if not raw_path:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Parâmetro 'path' obrigatório."})
+            return
+
+        safe_path = _validate_safe_project_path(raw_path)
+        if not safe_path.is_file():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Arquivo não encontrado."})
+            return
+
+        mime_map = {
+            ".mp4": "video/mp4",
+            ".mkv": "video/x-matroska",
+            ".webm": "video/webm",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+        }
+        ext = safe_path.suffix.lower()
+        content_type = mime_map.get(ext)
+        if not content_type:
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Tipo de mídia não permitido."})
+            return
+
+        file_size = safe_path.stat().st_size
+        range_header = str(self.headers.get("Range") or "").strip()
+        start = 0
+        end = max(0, file_size - 1)
+        status = HTTPStatus.OK
+
+        if range_header.startswith("bytes=") and file_size > 0:
+            spec = range_header[6:].split(",")[0].strip()
+            parts = spec.split("-", 1)
+            try:
+                if parts[0]:
+                    start = int(parts[0])
+                    end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
+                elif len(parts) > 1 and parts[1]:
+                    suffix_len = int(parts[1])
+                    start = max(0, file_size - suffix_len)
+                    end = file_size - 1
+            except ValueError:
+                start, end = 0, file_size - 1
+            start = max(0, min(start, file_size - 1))
+            end = max(start, min(end, file_size - 1))
+            status = HTTPStatus.PARTIAL_CONTENT
+
+        chunk_total = (end - start + 1) if file_size > 0 else 0
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(chunk_total))
+        if status == HTTPStatus.PARTIAL_CONTENT:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+        if chunk_total <= 0:
+            return
+
+        try:
+            with safe_path.open("rb") as fp:
+                fp.seek(start)
+                remaining = chunk_total
+                while remaining > 0:
+                    data = fp.read(min(262_144, remaining))
+                    if not data:
+                        break
+                    self.wfile.write(data)
+                    remaining -= len(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+
+    def _handle_clips_list(self, qs: dict[str, list[str]]) -> None:
+        raw_ch = (qs.get("channel") or [""])[0].strip()
+        if not raw_ch:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Parâmetro 'channel' obrigatório."})
+            return
+        safe_ch = sanitize_channel_name(raw_ch)
+        paths = ensure_channel_structure(safe_ch)
+        entry, cfg = _find_channel_entry(safe_ch)
+        pad = cfg.get("padroes", {})
+        custom_out = str((entry or {}).get("output_dir") or pad.get("output_dir") or "").strip()
+
+        search_roots: list[Path] = [paths["05_cortes_extraidos"]]
+        if custom_out:
+            search_roots.append(Path(custom_out) / safe_ch)
+
+        seen: set[Path] = set()
+        clips: list[dict[str, Any]] = []
+        for root in search_roots:
+            if not root.exists():
+                continue
+            for mp4 in root.rglob("*.mp4"):
+                resolved = mp4.resolve()
+                if resolved in seen:
+                    continue
+                seen.add(resolved)
+                st = resolved.stat()
+                meta_path = resolved.with_suffix(".meta.json")
+                meta_info: dict[str, Any] = {}
+                if meta_path.exists():
+                    try:
+                        meta_info = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+                    except Exception:
+                        pass
+                is_vert = ("_9x16" in resolved.stem.lower()) or bool(meta_info.get("segmentos_visuais"))
+                rel_group = resolved.parent.name if resolved.parent != root else "raiz"
+                clips.append(
+                    {
+                        "name": resolved.name,
+                        "path": str(resolved),
+                        "group": rel_group,
+                        "size_mb": round(st.st_size / (1024 * 1024), 1),
+                        "mtime": st.st_mtime,
+                        "mtime_str": datetime.fromtimestamp(st.st_mtime).strftime("%d/%m %H:%M"),
+                        "has_srt": resolved.with_suffix(".srt").exists(),
+                        "is_vertical": is_vert,
+                        "headline": meta_info.get("headline") or [],
+                        "media_url": "/api/media?path=" + urllib.parse.quote(str(resolved), safe=""),
+                        "vtt_url": "/api/clips/vtt?path=" + urllib.parse.quote(str(resolved), safe=""),
+                    }
+                )
+
+        clips.sort(key=lambda c: c["mtime"], reverse=True)
+        self._send_json(HTTPStatus.OK, {"channel": safe_ch, "clips": clips[:80]})
+
+    def _handle_clips_vtt(self, qs: dict[str, list[str]]) -> None:
+        raw_path = (qs.get("path") or [""])[0].strip()
+        if not raw_path:
+            self._send_bytes(HTTPStatus.BAD_REQUEST, b"WEBVTT\n", "text/vtt; charset=utf-8")
+            return
+        safe_path = _validate_safe_project_path(raw_path)
+        srt_path = safe_path.with_suffix(".srt")
+        if not srt_path.exists():
+            self._send_bytes(HTTPStatus.OK, b"WEBVTT\n\n", "text/vtt; charset=utf-8")
+            return
+        raw_srt = srt_path.read_text(encoding="utf-8-sig", errors="replace")
+        vtt_body = re.sub(r"(\d{2}:\d{2}:\d{2}),(\d{3})", r"\1.\2", raw_srt)
+        vtt_bytes = ("WEBVTT\n\n" + vtt_body).encode("utf-8")
+        self._send_bytes(HTTPStatus.OK, vtt_bytes, "text/vtt; charset=utf-8")
+
+    def _handle_clips_delete(self, body: dict[str, Any]) -> None:
+        raw_path = str(body.get("path") or "").strip()
+        if not raw_path:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Informe 'path'."})
+            return
+        safe_path = _validate_safe_project_path(raw_path)
+        if safe_path.suffix.lower() != ".mp4" or not safe_path.exists():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Clipe MP4 não encontrado."})
+            return
+        for cand in (safe_path, safe_path.with_suffix(".srt"), safe_path.with_suffix(".meta.json")):
+            try:
+                cand.unlink(missing_ok=True)
+            except Exception:
+                pass
+        self._send_json(HTTPStatus.OK, {"ok": True})
+
+    def _handle_channel_analytics(self, qs: dict[str, list[str]]) -> None:
+        raw_ch = (qs.get("channel") or [""])[0].strip()
+        if not raw_ch:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Parâmetro 'channel' obrigatório."})
+            return
+        safe_ch = sanitize_channel_name(raw_ch)
+        paths = ensure_channel_structure(safe_ch)
+        markers_dir = paths["root"] / "marcadores_automaticos"
+        blocks: list[dict[str, Any]] = []
+        if markers_dir.exists():
+            json_files = sorted(markers_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for jf in json_files[:15]:
+                try:
+                    data = json.loads(jf.read_text(encoding="utf-8-sig"))
+                    blocks.append(
+                        {
+                            "stem": jf.stem,
+                            "video": str(data.get("video") or f"{jf.stem}.mkv"),
+                            "score": float(data.get("score") or 0.0),
+                            "audio_score": float(data.get("audio_score") or 0.0),
+                            "text_score": float(data.get("text_score") or 0.0),
+                            "chat_score": float(data.get("chat_score") or 0.0),
+                            "visual_score": float(data.get("visual_score") or 0.0),
+                            "ai_score": data.get("ai_score"),
+                            "duration_sec": float(data.get("duration_sec") or 600.0),
+                            "momentos": data.get("momentos") or [],
+                            "timeline_series": data.get("timeline_series") or [],
+                            "mtime_str": datetime.fromtimestamp(jf.stat().st_mtime).strftime("%d/%m %H:%M"),
+                        }
+                    )
+                except Exception:
+                    continue
+        self._send_json(HTTPStatus.OK, {"channel": safe_ch, "blocks": blocks})
+
+    def _handle_channel_frame(self, qs: dict[str, list[str]]) -> None:
+        raw_ch = (qs.get("channel") or [""])[0].strip()
+        raw_video = (qs.get("path") or [""])[0].strip()
+        sec_str = (qs.get("sec") or ["4"])[0]
+        try:
+            sec = max(0.0, float(sec_str))
+        except ValueError:
+            sec = 4.0
+
+        video_path: Path | None = None
+        if raw_video:
+            cand = _validate_safe_project_path(raw_video)
+            if cand.is_file():
+                video_path = cand
+        if video_path is None and raw_ch:
+            safe_ch = sanitize_channel_name(raw_ch)
+            paths = ensure_channel_structure(safe_ch)
+            for folder_key in ("05_cortes_extraidos", "02_para_processar", "04_para_edicao", "03_em_processamento"):
+                base_dir = paths[folder_key]
+                if base_dir.exists():
+                    vids = sorted(
+                        (p for p in base_dir.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS),
+                        key=lambda p: p.stat().st_mtime,
+                        reverse=True,
+                    )
+                    if vids:
+                        video_path = vids[0]
+                        break
+
+        if video_path is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Nenhum vídeo encontrado para extrair frame."})
+            return
+
+        from config import get_ffmpeg_bin
+        from premiere_xml import probe_video
+
+        try:
+            info = probe_video(video_path)
+            w = int(info.get("width") or 1920)
+            h = int(info.get("height") or 1080)
+            dur = float(info.get("duration") or 0.0)
+            if dur > 1.0:
+                sec = min(sec, max(0.5, dur * 0.5))
+        except Exception:
+            w, h = 1920, 1080
+
+        cache_dir = (
+            ensure_channel_structure(sanitize_channel_name(raw_ch))["root"] / "_cache_frames"
+            if raw_ch
+            else video_path.parent / "_cache_frames"
+        )
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        out_jpg = cache_dir / f"studio_{video_path.stem}_{int(round(sec))}.jpg"
+        if not out_jpg.exists():
+            cmd = [
+                get_ffmpeg_bin(),
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-ss",
+                f"{sec:.2f}",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-q:v",
+                "4",
+                str(out_jpg),
+            ]
+            subprocess.run(cmd, check=False, capture_output=True, timeout=20, creationflags=SUBPROCESS_FLAGS)
+
+        if not out_jpg.exists():
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": "Falha ao extrair frame de preview."})
+            return
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "url": "/api/media?path=" + urllib.parse.quote(str(out_jpg.resolve()), safe=""),
+                "width": w,
+                "height": h,
+                "video_path": str(video_path.resolve()),
+            },
+        )
+
+    def _handle_clips_render_vertical(self, body: dict[str, Any]) -> None:
+        raw_ch = str(body.get("channel") or "").strip()
+        raw_video = str(body.get("video_path") or "").strip()
+        if not raw_ch or not raw_video:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Informe 'channel' e 'video_path'."})
+            return
+
+        safe_ch = sanitize_channel_name(raw_ch)
+        src_path = _validate_safe_project_path(raw_video)
+        if not src_path.is_file():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Vídeo de origem não encontrado."})
+            return
+
+        layout_mode = str(body.get("layout_mode") or "split").strip().lower()
+        if layout_mode not in ("split", "split_zoom", "fullscreen_game", "centro_blur"):
+            layout_mode = "split"
+        headline_style = str(body.get("headline_style") or "solta").strip().lower()
+        if headline_style not in ("solta", "vermelha", "branca"):
+            headline_style = "solta"
+        legenda_cor = str(body.get("legenda_cor") or "amarelo").strip().lower()
+        if legenda_cor not in ("amarelo", "verde", "branco"):
+            legenda_cor = "amarelo"
+        watermark = str(body.get("watermark") or f"@{safe_ch}").strip() or f"@{safe_ch}"
+        legenda_ativada = bool(body.get("legenda_ativada", True))
+        raw_lines = body.get("headline_lines") or [src_path.stem.replace("_", " ").upper()]
+        if isinstance(raw_lines, str):
+            headline_lines = [ln.strip() for ln in raw_lines.splitlines() if ln.strip()]
+        else:
+            headline_lines = [str(ln).strip() for ln in raw_lines if str(ln).strip()]
+        if not headline_lines:
+            headline_lines = ["MOMENTO EPICO"]
+
+        cam_crop = body.get("cam_crop")
+        game_crop = body.get("game_crop")
+
+        if bool(body.get("save_channel_preset")):
+            cfg = load_channels_config()
+            for ch in cfg.setdefault("canais", []):
+                if isinstance(ch, dict) and sanitize_channel_name(str(ch.get("nome") or "")) == safe_ch:
+                    vp = {
+                        "layout_mode": layout_mode,
+                        "headline_style": headline_style,
+                        "legenda_cor": legenda_cor,
+                        "watermark": watermark,
+                    }
+                    if isinstance(cam_crop, list) and len(cam_crop) == 4:
+                        vp["cam_crop"] = [int(v) for v in cam_crop]
+                    if isinstance(game_crop, list) and len(game_crop) == 4:
+                        vp["game_crop"] = [int(v) for v in game_crop]
+                    ch["vertical_preset"] = vp
+                    _save_channels_config(cfg)
+                    break
+
+        from premiere_xml import probe_video
+
+        dur = float(probe_video(src_path).get("duration") or 30.0)
+        base_stem = re.sub(r"_9x16$", "", src_path.stem, flags=re.IGNORECASE)
+        out_mp4 = src_path.parent / f"{base_stem}_9x16.mp4"
+
+        clip_entry: dict[str, Any] = {
+            "id": out_mp4.stem,
+            "src": str(src_path),
+            "canal": safe_ch,
+            "in_seg": 0.0,
+            "out_seg": dur,
+            "output_path": str(out_mp4),
+            "headline": headline_lines[:3],
+            "headline_estilo": headline_style,
+            "legenda_cor": legenda_cor,
+            "legenda_ativada": legenda_ativada,
+            "watermark": watermark,
+            "segmentos_visuais": [{"inicio": 0.0, "fim": dur, "modo": layout_mode}],
+        }
+        if isinstance(cam_crop, list) and len(cam_crop) == 4:
+            clip_entry["cam_crop"] = [int(v) for v in cam_crop]
+        if isinstance(game_crop, list) and len(game_crop) == 4:
+            clip_entry["game_crop"] = [int(v) for v in game_crop]
+
+        paths = ensure_channel_structure(safe_ch)
+        spec_dir = paths["root"] / "_cache_frames"
+        spec_dir.mkdir(parents=True, exist_ok=True)
+        spec_path = spec_dir / f"vertical_spec_{int(time.time())}.json"
+        spec_path.write_text(
+            json.dumps({"output_dir": str(out_mp4.parent), "clips": [clip_entry]}, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        ok, msg = JOB_MGR.start_job("vertical", safe_ch, "editar_vertical.py", ["--spec", str(spec_path)])
+        if not ok:
+            self._send_json(HTTPStatus.CONFLICT, {"error": msg})
+            return
+        self._send_json(HTTPStatus.OK, {"ok": True, "message": msg, "output_path": str(out_mp4)})
+
+    def _handle_lote_export_timeline(self, body: dict[str, Any]) -> None:
+        raw_ch = str(body.get("channel") or "").strip()
+        lote = str(body.get("lote") or "").strip()
+        fmt = str(body.get("format") or "edl").strip().lower()
+        if not raw_ch or not lote:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Informe 'channel' e 'lote'."})
+            return
+        safe_ch = sanitize_channel_name(raw_ch)
+        from finalizar_lote import exportar_timeline_lote
+
+        res = exportar_timeline_lote(safe_ch, lote, fmt)
+        append_log("EXPORT", f"Timeline ({fmt.upper()}) gerada para '{lote}': {Path(res['path']).name}", channel=safe_ch)
+        self._send_json(HTTPStatus.OK, res)
 
     def _handle_shutdown(self) -> None:
         self._send_json(HTTPStatus.OK, {"ok": True, "message": "Encerrando servidor..."})

@@ -631,6 +631,10 @@ def _query_streamlink_category(clean_url: str) -> None:
             tag = "gta"
         elif "fortnite" in lower:
             tag = "fortnite"
+        elif any(k in lower for k in ("valorant", "counter-strike", "cs2", "call of duty", "apex", "overwatch")):
+            tag = "fps"
+        elif "league of legends" in lower or "teamfight" in lower:
+            tag = "lol"
         else:
             slug = re.sub(r"[^\w]+", "-", lower).strip("-")
             if MARKETING_DIR.exists() and (MARKETING_DIR / slug).is_dir():
