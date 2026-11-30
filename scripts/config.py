@@ -804,9 +804,62 @@ def bring_window_to_foreground(hwnd: int) -> bool:
         return False
 
 
+_BROWSER_EXES = frozenset({"msedge.exe", "chrome.exe", "brave.exe"})
+
+
+def _get_window_process_name(hwnd: int) -> str:
+    """Returns lowercase executable filename (e.g. 'msedge.exe') owning a Win32 window."""
+    if sys.platform != "win32" or not hwnd:
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    pid = wintypes.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return ""
+    process_query_limited = 0x1000
+    handle = kernel32.OpenProcess(process_query_limited, False, pid.value)
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(512)
+        buf = ctypes.create_unicode_buffer(512)
+        if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return Path(buf.value).name.lower()
+    finally:
+        kernel32.CloseHandle(handle)
+    return ""
+
+
+def _find_app_browser_windows(title: str = "AutoClipStream") -> list[int]:
+    """Finds visible Edge/Chrome --app windows whose exact title matches the app name."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    needle = title.strip().lower()
+    found: list[int] = []
+    for hwnd in _enum_windows_by_class("Chrome_WidgetWin_1", title):
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            continue
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        win_title = buf.value.strip().lower()
+        if win_title != needle:
+            continue
+        if _get_window_process_name(hwnd) in _BROWSER_EXES:
+            found.append(hwnd)
+    return found
+
+
 def focus_existing_app_window(title_substr: str = "AutoClipStream") -> bool:
     """Brings an existing Edge/Chrome --app window for AutoClipStream to the foreground."""
-    for hwnd in _enum_windows_by_class("Chrome_WidgetWin_1", title_substr):
+    for hwnd in _find_app_browser_windows(title_substr):
         if bring_window_to_foreground(hwnd):
             return True
     return False
@@ -820,7 +873,7 @@ def close_existing_app_windows(title_substr: str = "AutoClipStream") -> None:
 
     user32 = ctypes.windll.user32
     wm_close = 0x0010
-    for hwnd in _enum_windows_by_class("Chrome_WidgetWin_1", title_substr):
+    for hwnd in _find_app_browser_windows(title_substr):
         try:
             user32.PostMessageW(hwnd, wm_close, 0, 0)
         except Exception:
