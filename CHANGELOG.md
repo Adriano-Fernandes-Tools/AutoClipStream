@@ -4,6 +4,7 @@
 - Auto-transcricao Whisper sob demanda ao clicar em "Gerar Cortes" quando o bloco ainda nao foi transcrito e o Whisper nao estiver desativado, mantendo logs honestos sobre `.srt`.
 - Loader resiliente para Whisper (`load_whisper_model_resilient`) com retry contra bloqueio momentaneo de arquivo (`model.bin`) no Windows apos download e `HF_HUB_DISABLE_XET`.
 - Remocao de sufixos internos entre parenteses (`02_para_processar`, `03_em_processamento`, `04_para_edicao`, `estado_live.md`) na interface web.
+- Correcao critica: `HF_HUB_CACHE` agora aponta para `huggingface/hub/` em vez de `huggingface/`, resolvendo o `RuntimeError: Unable to open file 'model.bin'` no editor vertical 9:16 causado por symlinks relativos do HuggingFace que nao conseguiam resolver o blob real.
 
 ## Versao 1.1.0
 - Plugins multimodais integrados: deteccao de mudancas de cena via FFmpeg (`scene_detector.py`), OCR nativo do Windows com filtros especificos por jogo (GTA, Fortnite, FPS, LoL) e suporte ao `llama.cpp` no plugin de visao, sempre com timestamps reais.
