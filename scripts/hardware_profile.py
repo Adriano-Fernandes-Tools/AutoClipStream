@@ -13,7 +13,9 @@ from __future__ import annotations
 import os
 import platform
 import subprocess
+import time
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from config import SUBPROCESS_FLAGS
@@ -206,3 +208,53 @@ def resolve_whisper_settings(padroes: dict[str, Any] | None = None) -> tuple[str
         compute_type = "int8"
 
     return model_name, device, compute_type
+
+
+def load_whisper_model_resilient(
+    model_name: str = "auto",
+    device_override: str | None = None,
+):
+    """Loads faster-whisper with hardware profiling, CUDA->CPU fallback, and lock retry.
+
+    Retries brief Windows Defender / filesystem locks that can occur right after
+    downloading large CTranslate2 model.bin blobs.
+    """
+    from config import load_channels_config
+    from faster_whisper import WhisperModel
+
+    padroes = load_channels_config().get("padroes", {})
+    rec_model, rec_device, rec_compute = resolve_whisper_settings(padroes)
+    resolved_model = rec_model if (not model_name or model_name == "auto") else model_name
+    resolved_device = (device_override or rec_device or "cpu").lower()
+
+    def _open_with_retry(target_device: str, ctype: str):
+        last_err: Exception | None = None
+        for attempt in range(3):
+            try:
+                return WhisperModel(resolved_model, device=target_device, compute_type=ctype)
+            except RuntimeError as exc:
+                last_err = exc
+                msg = str(exc).lower()
+                if "unable to open file" in msg or "model.bin" in msg:
+                    # Wait for Windows AV scan or symlink flush on freshly downloaded 1.6GB blob
+                    time.sleep(2.0 * (attempt + 1))
+                    continue
+                raise
+        if last_err is not None:
+            raise last_err
+        raise RuntimeError(f"Falha ao carregar modelo Whisper '{resolved_model}'.")
+
+    if resolved_device == "cuda":
+        tried: set[str] = set()
+        for ctype in (rec_compute if rec_compute != "auto" else "float16", "float16", "int8"):
+            if not ctype or ctype in tried:
+                continue
+            tried.add(ctype)
+            try:
+                print(f"Carregando faster-whisper '{resolved_model}' em CUDA ({ctype})...")
+                return _open_with_retry("cuda", ctype)
+            except Exception as err:
+                print(f"[AVISO] Tentativa CUDA ({ctype}) falhou: {err}")
+
+    print(f"Carregando faster-whisper '{resolved_model}' em CPU (int8)...")
+    return _open_with_retry("cpu", "int8")

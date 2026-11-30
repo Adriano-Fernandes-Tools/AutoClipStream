@@ -43,6 +43,7 @@ from config import (
     save_manual_markers,
 )
 from premiere_xml import gerar_xml_individual, gerar_xml_sequencia
+from timeline_exporters import gerar_capcut_draft, gerar_edl_davinci
 
 
 def _carregar_json(path: Path) -> dict[str, Any]:
@@ -229,6 +230,8 @@ def finalizar_lote(
     lote_id: str,
     xml_por_bloco: bool = False,
     gerar_xml: bool = True,
+    gerar_edl: bool = False,
+    gerar_capcut: bool = False,
 ) -> dict[str, Any]:
     """Processa decisao_lote.json, move vídeos, gera XML(s) e arquiva metadados."""
     paths = ensure_channel_structure(channel_name)
@@ -377,6 +380,17 @@ def finalizar_lote(
         for xp in xmls_gerados:
             print(f"  [XML]        -> {xp}")
 
+    edl_path_out: Path | None = None
+    capcut_dir_out: Path | None = None
+    if itens_aprovados and gerar_edl:
+        edl_dest = destino_edicao_lote / f"{safe_name}_{lote_id}.edl"
+        edl_path_out, _ = gerar_edl_davinci(f"{safe_name}_{lote_id}", itens_aprovados, edl_dest)
+        print(f"  [EDL]        -> {edl_path_out}")
+    if itens_aprovados and gerar_capcut:
+        capcut_dest = destino_edicao_lote / f"capcut_draft_{lote_id}"
+        capcut_dir_out, _ = gerar_capcut_draft(f"{safe_name}_{lote_id}", itens_aprovados, capcut_dest)
+        print(f"  [CAPCUT]     -> {capcut_dir_out}")
+
     # 3. Gera resumo_lote.md e atualiza estado_live.md + _ultimo_contexto.json
     resumo_md = _montar_resumo_lote_md(
         safe_name, lote_id, decisao, itens_aprovados, itens_descartados, xmls_gerados
@@ -443,7 +457,62 @@ def finalizar_lote(
         "descartados": len(itens_descartados),
         "total_marcadores": total_marcadores,
         "xmls": [str(p) for p in xmls_gerados],
+        "edl": str(edl_path_out) if edl_path_out else "",
+        "capcut_dir": str(capcut_dir_out) if capcut_dir_out else "",
     }
+
+
+def exportar_timeline_lote(channel_name: str, lote_id: str, fmt: str) -> dict[str, Any]:
+    """Exports an already-finalized batch in 04_para_edicao to DaVinci EDL or CapCut Draft."""
+    paths = ensure_channel_structure(channel_name)
+    safe_name = paths["name"].name
+    edicao_dir = paths["04_para_edicao"] / lote_id
+    if not edicao_dir.exists():
+        raise FileNotFoundError(f"Pasta do lote nao encontrada em 04_para_edicao: {edicao_dir}")
+
+    decisao_path = paths["_historico_lotes"] / lote_id / "decisao_lote.json"
+    marcadores_por_arq: dict[str, list[dict[str, Any]]] = {}
+    if decisao_path.exists():
+        dec = _carregar_json(decisao_path)
+        for b in dec.get("blocos") or []:
+            arq = str(b.get("arquivo") or "").strip()
+            if arq:
+                marcadores_por_arq[arq] = list(b.get("marcadores") or [])
+
+    videos = sorted(
+        p for p in edicao_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS
+    )
+    if not videos:
+        raise ValueError(f"Nenhum video encontrado em {edicao_dir}")
+
+    itens = [
+        {"video": v, "marcadores": marcadores_por_arq.get(v.name, [])}
+        for v in videos
+    ]
+    fmt_key = fmt.strip().lower()
+    if fmt_key == "edl":
+        out_path, count = gerar_edl_davinci(
+            f"{safe_name}_{lote_id}",
+            itens,
+            edicao_dir / f"{safe_name}_{lote_id}.edl",
+        )
+        return {"ok": True, "format": "edl", "path": str(out_path), "markers": count}
+    if fmt_key == "capcut":
+        out_dir, count = gerar_capcut_draft(
+            f"{safe_name}_{lote_id}",
+            itens,
+            edicao_dir / f"capcut_draft_{lote_id}",
+        )
+        return {"ok": True, "format": "capcut", "path": str(out_dir), "markers": count}
+    if fmt_key in ("resolve_xml", "xml"):
+        out_path, count = gerar_xml_sequencia(
+            f"{safe_name}_{lote_id}",
+            itens,
+            edicao_dir / f"{safe_name}_{lote_id}.xml",
+        )
+        return {"ok": True, "format": "xml", "path": str(out_path), "markers": count}
+    raise ValueError(f"Formato de exportacao nao suportado: {fmt}")
 
 
 def _lotes_prontos_do_canal(channel_name: str) -> list[str]:
@@ -484,6 +553,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Gera 1 XML separado por bloco aprovado em vez de 1 sequência única por rodada.",
     )
+    parser.add_argument(
+        "--gerar-edl",
+        action="store_true",
+        help="Gera tambem arquivo .edl (CMX 3600) para DaVinci Resolve.",
+    )
+    parser.add_argument(
+        "--gerar-capcut",
+        action="store_true",
+        help="Gera tambem pasta de rascunho JSON para CapCut Desktop.",
+    )
     return parser.parse_args(argv)
 
 
@@ -521,7 +600,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     for canal, lid in pares:
-        finalizar_lote(canal, lid, xml_por_bloco=args.xml_por_bloco, gerar_xml=deve_gerar_xml)
+        finalizar_lote(
+            canal,
+            lid,
+            xml_por_bloco=args.xml_por_bloco,
+            gerar_xml=deve_gerar_xml,
+            gerar_edl=bool(getattr(args, "gerar_edl", False)),
+            gerar_capcut=bool(getattr(args, "gerar_capcut", False)),
+        )
 
     return 0
 

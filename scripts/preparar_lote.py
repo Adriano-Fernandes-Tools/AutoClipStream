@@ -67,7 +67,7 @@ from config import (
     sanitize_channel_name,
     split_whisper_segment_by_words,
 )
-from hardware_profile import resolve_whisper_settings
+from hardware_profile import load_whisper_model_resilient, resolve_whisper_settings
 from premiere_xml import probe_video
 
 
@@ -82,30 +82,8 @@ def _limpar_alucinacoes(texto: str) -> str:
 
 
 def _carregar_modelo_whisper(model_name: str, device_override: str | None = None):
-    """Carrega faster-whisper usando perfil de hardware e fallback seguro para CPU."""
-    from faster_whisper import WhisperModel
-
-    padroes = load_channels_config().get("padroes", {})
-    rec_model, rec_device, rec_compute = resolve_whisper_settings(padroes)
-
-    resolved_model = rec_model if (not model_name or model_name == "auto") else model_name
-    resolved_device = (device_override or rec_device or "cpu").lower()
-
-    if resolved_device == "cuda":
-        candidatos = [rec_compute if rec_compute != "auto" else "float16", "float16", "int8"]
-        tentados = set()
-        for ctype in candidatos:
-            if not ctype or ctype in tentados:
-                continue
-            tentados.add(ctype)
-            try:
-                print(f"Carregando faster-whisper '{resolved_model}' em CUDA ({ctype})...")
-                return WhisperModel(resolved_model, device="cuda", compute_type=ctype)
-            except Exception as err:
-                print(f"[AVISO] Tentativa CUDA ({ctype}) falhou: {err}")
-
-    print(f"Carregando faster-whisper '{resolved_model}' em CPU (int8)...")
-    return WhisperModel(resolved_model, device="cpu", compute_type="int8")
+    """Carrega faster-whisper usando perfil de hardware e retry seguro para Windows."""
+    return load_whisper_model_resilient(model_name=model_name, device_override=device_override)
 
 
 def _transcrever_video(

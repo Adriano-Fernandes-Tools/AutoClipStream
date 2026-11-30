@@ -87,8 +87,15 @@ CANAIS_CONFIG_FILE: Path = DATA_ROOT / "canais.json"
 if IS_FROZEN:
     _hf_cache = MODELS_DIR / "huggingface"
     _hf_cache.mkdir(parents=True, exist_ok=True)
+    # HF_HOME causes huggingface_hub to store blobs under HF_HOME/hub/,
+    # so HF_HUB_CACHE must point to that same subdirectory so ctranslate2
+    # resolves relative symlinks (../../blobs/...) correctly when loading.
+    _hf_hub_cache = _hf_cache / "hub"
+    _hf_hub_cache.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("HF_HOME", str(_hf_cache))
-    os.environ.setdefault("HF_HUB_CACHE", str(_hf_cache))
+    os.environ.setdefault("HF_HUB_CACHE", str(_hf_hub_cache))
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     if "SSL_CERT_FILE" not in os.environ:
         try:
             import certifi
@@ -631,6 +638,10 @@ def _query_streamlink_category(clean_url: str) -> None:
             tag = "gta"
         elif "fortnite" in lower:
             tag = "fortnite"
+        elif any(k in lower for k in ("valorant", "counter-strike", "cs2", "call of duty", "apex", "overwatch")):
+            tag = "fps"
+        elif "league of legends" in lower or "teamfight" in lower:
+            tag = "lol"
         else:
             slug = re.sub(r"[^\w]+", "-", lower).strip("-")
             if MARKETING_DIR.exists() and (MARKETING_DIR / slug).is_dir():
