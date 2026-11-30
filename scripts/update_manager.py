@@ -32,6 +32,7 @@ CHECK_CACHE_TTL_SEC = 600.0
 _STATE_LOCK = threading.Lock()
 _UPDATE_STATE: dict[str, Any] = {
     "updating": False,
+    "restarting": False,
     "progress": "",
     "percent": 0,
     "error": "",
@@ -45,6 +46,7 @@ _LAST_CHECK: dict[str, Any] = {
 def _set_update_state(
     *,
     updating: bool | None = None,
+    restarting: bool | None = None,
     progress: str | None = None,
     percent: int | None = None,
     error: str | None = None,
@@ -52,6 +54,8 @@ def _set_update_state(
     with _STATE_LOCK:
         if updating is not None:
             _UPDATE_STATE["updating"] = updating
+        if restarting is not None:
+            _UPDATE_STATE["restarting"] = restarting
         if progress is not None:
             _UPDATE_STATE["progress"] = progress
         if percent is not None:
@@ -335,38 +339,48 @@ def _execute_update(
                 raise RuntimeError("Arquivo baixado não é um executável Windows válido.")
 
         current_exe = Path(sys.executable).resolve()
+        current_pid = os.getpid()
         cmd_script = temp_dir / "apply_update.cmd"
         cmd_content = (
             "@echo off\n"
             "chcp 65001 > nul\n"
-            "timeout /t 2 /nobreak > nul\n"
-            f'start "" /wait "{setup_path}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-\n'
+            f'set "PID={current_pid}"\n'
+            "set /a TRIES=0\n"
+            ":wait_exit\n"
+            'tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul\n'
+            "if not errorlevel 1 (\n"
+            "  set /a TRIES+=1\n"
+            "  if %TRIES% lss 25 (\n"
+            "    timeout /t 1 /nobreak > nul\n"
+            "    goto wait_exit\n"
+            "  )\n"
+            ")\n"
+            f'"{setup_path}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-\n'
             f'if exist "{current_exe}" start "" "{current_exe}" --open-app\n'
             f'del /f /q "{setup_path}" > nul 2>&1\n'
             'del "%~f0"\n'
         )
         cmd_script.write_text(cmd_content, encoding="utf-8")
 
-        _set_update_state(progress="Aplicando atualização e reiniciando...", percent=98)
+        _set_update_state(updating=True, restarting=True, progress="Reiniciando para concluir...", percent=100, error="")
         _log("Executando instalador silencioso e encerrando instância atual...")
 
-        detached_flags = (
-            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "DETACHED_PROCESS", 0)
-            | SUBPROCESS_FLAGS
-        )
+        # Do not combine DETACHED_PROCESS with CREATE_NO_WINDOW; CREATE_NO_WINDOW keeps cmd hidden.
+        hidden_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | SUBPROCESS_FLAGS
         subprocess.Popen(
             ["cmd.exe", "/c", str(cmd_script)],
-            creationflags=detached_flags,
+            creationflags=hidden_flags,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             close_fds=True,
         )
 
-        _set_update_state(updating=False, progress="Reiniciando para concluir...", percent=100, error="")
         if on_shutdown:
             on_shutdown()
     except Exception as exc:
         err = str(exc) or "Falha ao aplicar atualização."
-        _set_update_state(updating=False, progress="", percent=0, error=err)
+        _set_update_state(updating=False, restarting=False, progress="", percent=0, error=err)
         _log(f"ERRO na atualização: {err}")
 
 
@@ -380,6 +394,7 @@ def start_update_async(
         if _UPDATE_STATE["updating"]:
             return False
         _UPDATE_STATE["updating"] = True
+        _UPDATE_STATE["restarting"] = False
         _UPDATE_STATE["error"] = ""
         _UPDATE_STATE["percent"] = 2
         _UPDATE_STATE["progress"] = "Preparando atualização..."

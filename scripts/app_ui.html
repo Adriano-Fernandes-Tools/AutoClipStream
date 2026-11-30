@@ -3675,7 +3675,17 @@ function _ensureUpdatePolling() {
   _updatePollTimer = setInterval(async () => {
     try {
       const st = await api('/api/update/status');
-      if (st.updating) {
+      if (st.restarting) {
+        clearInterval(_updatePollTimer);
+        _updatePollTimer = null;
+        _setActionBarState('btnApplyUpdate', 'updateProgressWrap', 'updateProgressBar', 'updateProgressLabel', {
+          loading: true,
+          error: false,
+          percent: 100,
+          label: 'Reiniciando para aplicar atualização...',
+        });
+        setTimeout(() => { try { window.close(); } catch (_) {} }, 350);
+      } else if (st.updating) {
         _setActionBarState('btnApplyUpdate', 'updateProgressWrap', 'updateProgressBar', 'updateProgressLabel', {
           loading: true,
           error: false,
@@ -3695,7 +3705,20 @@ function _ensureUpdatePolling() {
         clearInterval(_updatePollTimer);
         _updatePollTimer = null;
       }
-    } catch (_) {}
+    } catch (_) {
+      const wrap = document.getElementById('updateProgressWrap');
+      if (wrap && wrap.classList.contains('is-loading')) {
+        clearInterval(_updatePollTimer);
+        _updatePollTimer = null;
+        _setActionBarState('btnApplyUpdate', 'updateProgressWrap', 'updateProgressBar', 'updateProgressLabel', {
+          loading: true,
+          error: false,
+          percent: 100,
+          label: 'Reiniciando para aplicar atualização...',
+        });
+        setTimeout(() => { try { window.close(); } catch (_) {} }, 250);
+      }
+    }
   }, 900);
 }
 

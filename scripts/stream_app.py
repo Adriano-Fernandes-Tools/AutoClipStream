@@ -63,14 +63,17 @@ from config import (
     SUBPROCESS_FLAGS,
     VIDEO_EXTENSIONS,
     build_script_command,
+    close_existing_app_windows,
     detect_stream_category,
     ensure_channel_structure,
+    focus_existing_app_window,
     format_mmss,
     gerar_srt_trecho,
     get_canais_dir,
     list_channel_names,
     load_channels_config,
     load_manual_markers,
+    open_folder_foreground,
     sanitize_channel_name,
     save_manual_markers,
 )
@@ -1613,9 +1616,18 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 started = start_update_async(
                     download_url=dl_url,
                     on_progress=lambda m: append_log("UPDATE", m),
-                    on_shutdown=lambda: _perform_full_shutdown(delay=0.6),
+                    on_shutdown=lambda: _perform_full_shutdown(delay=0.9, close_ui_windows=True),
                 )
                 self._send_json(HTTPStatus.OK, {"ok": True, "started": started})
+                return
+            if path == "/api/focus-window":
+                threading.Thread(
+                    target=_launch_edge_and_watch,
+                    args=(HOST, PORT),
+                    daemon=True,
+                    name="focus-app-window",
+                ).start()
+                self._send_json(HTTPStatus.OK, {"ok": True})
                 return
             if path == "/api/logs/clear":
                 clear_logs(str(body.get("channel") or ""))
@@ -2328,9 +2340,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             target = Path(raw_path)
 
         safe_target = _validate_safe_project_path(str(target))
-        if not safe_target.exists():
-            safe_target.mkdir(parents=True, exist_ok=True)
-        os.startfile(str(safe_target))
+        open_folder_foreground(safe_target)
         self._send_json(HTTPStatus.OK, {"ok": True, "path": str(safe_target)})
 
     def _handle_open_browser(self) -> None:
@@ -2538,14 +2548,16 @@ class StreamAppHandler(BaseHTTPRequestHandler):
         _perform_full_shutdown(delay=0.25)
 
 
-def _perform_full_shutdown(*, delay: float = 0.0) -> None:
+def _perform_full_shutdown(*, delay: float = 0.0, close_ui_windows: bool = False) -> None:
     """Stops background watchers, recorders, llama server, tray icon, and HTTP server."""
     def _stop_async() -> None:
         if delay > 0:
             time.sleep(delay)
+        if close_ui_windows:
+            close_existing_app_windows(APP_NAME)
         AUTO_CLIP.stop()
         AUTO_TRANSCRIBE.stop()
-        RECORDER_MGR.stop_all(wait_timeout=8.0)
+        RECORDER_MGR.stop_all(wait_timeout=6.0)
         try:
             from llama_manager import stop_llama_server
             stop_llama_server()
@@ -2563,6 +2575,9 @@ def _perform_full_shutdown(*, delay: float = 0.0) -> None:
                 srv.shutdown()
             except Exception:
                 pass
+        # Guarantee process exit when shutting down for an installer update
+        if close_ui_windows:
+            threading.Timer(2.0, lambda: os._exit(0)).start()
 
     threading.Thread(target=_stop_async, daemon=True, name="app-shutdown").start()
 
@@ -2579,26 +2594,40 @@ def _wait_for_server(host: str, port: int, timeout: float = 15.0) -> bool:
     return False
 
 
-def _launch_edge_and_watch(host: str, port: int) -> None:
-    """Abre o aplicativo em modo Edge --app ou no navegador padrão."""
-    _wait_for_server(host, port)
-    local_app = os.environ.get("LOCALAPPDATA") or ""
-    edge_paths = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        str(Path(local_app) / "Microsoft" / "Edge" / "Application" / "msedge.exe") if local_app else "",
-    ]
-    edge_exe = next((p for p in edge_paths if p and Path(p).exists()), None)
-    url = f"http://{host}:{port}"
-    if edge_exe:
-        cmd = [edge_exe, f"--app={url}", "--window-size=1240,780"]
-    else:
-        cmd = ["cmd", "/c", "start", url]
+_EDGE_LAUNCH_LOCK = threading.Lock()
+_LAST_EDGE_LAUNCH_TS = 0.0
 
-    try:
-        subprocess.Popen(cmd)
-    except Exception as exc:
-        append_log("APP", f"Aviso ao abrir aplicativo no navegador: {exc}")
+
+def _launch_edge_and_watch(host: str, port: int) -> None:
+    """Foca a janela existente do app ou abre uma nova em modo Edge --app."""
+    global _LAST_EDGE_LAUNCH_TS
+    _wait_for_server(host, port)
+
+    with _EDGE_LAUNCH_LOCK:
+        if focus_existing_app_window(APP_NAME):
+            return
+        now = time.monotonic()
+        if now - _LAST_EDGE_LAUNCH_TS < 2.5:
+            return
+        _LAST_EDGE_LAUNCH_TS = now
+
+        local_app = os.environ.get("LOCALAPPDATA") or ""
+        edge_paths = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            str(Path(local_app) / "Microsoft" / "Edge" / "Application" / "msedge.exe") if local_app else "",
+        ]
+        edge_exe = next((p for p in edge_paths if p and Path(p).exists()), None)
+        url = f"http://{host}:{port}"
+        if edge_exe:
+            cmd = [edge_exe, f"--app={url}", "--window-size=1240,780"]
+        else:
+            cmd = ["cmd", "/c", "start", url]
+
+        try:
+            subprocess.Popen(cmd)
+        except Exception as exc:
+            append_log("APP", f"Aviso ao abrir aplicativo no navegador: {exc}")
 
 
 def _check_update_from_tray(tray: TrayManager, host: str, port: int) -> None:
@@ -2621,14 +2650,31 @@ def _check_update_from_tray(tray: TrayManager, host: str, port: int) -> None:
         tray.show_balloon(APP_NAME, f"Erro ao verificar atualizações: {exc}", is_error=True)
 
 
-def _create_single_instance_mutex() -> int:
-    """Creates a named Windows mutex so the installer can detect active instances."""
+def _create_single_instance_mutex() -> tuple[int, bool]:
+    """Creates a named Windows mutex and reports whether an instance is already active."""
     if sys.platform != "win32":
-        return 0
+        return 0, False
     try:
-        return int(ctypes.windll.kernel32.CreateMutexW(None, False, "AutoClipStreamRunningMutex") or 0)
+        kernel32 = ctypes.windll.kernel32
+        handle = int(kernel32.CreateMutexW(None, False, "AutoClipStreamRunningMutex") or 0)
+        already_exists = (kernel32.GetLastError() == 183) if handle else False
+        return handle, already_exists
     except Exception:
-        return 0
+        return 0, False
+
+
+def _notify_running_instance_focus(host: str, port: int) -> bool:
+    """Asks the already-running local server to focus or open the app window."""
+    url = f"http://{host}:{port}/api/focus-window"
+    for _ in range(4):
+        try:
+            req = urllib.request.Request(url, data=b"{}", method="POST", headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=1.5) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            time.sleep(0.35)
+    return focus_existing_app_window(APP_NAME)
 
 
 def _configure_utf8_stdio() -> None:
@@ -2688,7 +2734,16 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parse_args(raw_argv)
     _configure_utf8_stdio()
-    _mutex_handle = _create_single_instance_mutex()
+    _mutex_handle, already_running = _create_single_instance_mutex()
+    if already_running:
+        if not args.tray_only and (args.open_app or IS_FROZEN):
+            _notify_running_instance_focus(args.host, args.port)
+        if _mutex_handle:
+            try:
+                ctypes.windll.kernel32.CloseHandle(_mutex_handle)
+            except Exception:
+                pass
+        return 0
 
     class _LocalServer(ThreadingHTTPServer):
         allow_reuse_address = False
@@ -2698,15 +2753,20 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048:
             print(f"AutoClipStream v{APP_VERSION} já está rodando em http://{args.host}:{args.port}/")
-            if args.open_app or IS_FROZEN:
-                _launch_edge_and_watch(args.host, args.port)
+            if not args.tray_only and (args.open_app or IS_FROZEN):
+                _notify_running_instance_focus(args.host, args.port)
+            if _mutex_handle:
+                try:
+                    ctypes.windll.kernel32.CloseHandle(_mutex_handle)
+                except Exception:
+                    pass
             return 0
         raise
 
     SERVER_REF["server"] = server
     tray = TrayManager(
         on_open=lambda: _launch_edge_and_watch(args.host, args.port),
-        on_open_folder=lambda: (get_canais_dir().mkdir(parents=True, exist_ok=True), os.startfile(str(get_canais_dir()))),
+        on_open_folder=lambda: open_folder_foreground(get_canais_dir()),
         on_check_update=lambda: _check_update_from_tray(tray, args.host, args.port),
         on_exit=lambda: _perform_full_shutdown(),
         get_status_text=lambda: (

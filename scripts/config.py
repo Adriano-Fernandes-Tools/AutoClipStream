@@ -732,3 +732,132 @@ def download_file_atomic(
     os.replace(str(tmp_path), str(dest_path))
     return dest_path
 
+
+def _enum_windows_by_class(class_name: str, title_substr: str = "") -> list[int]:
+    """Lists visible top-level Win32 window handles matching class name and optional title substring."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    matches: list[int] = []
+    title_needle = title_substr.lower()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _callback(hwnd: int, _lparam: int) -> bool:
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        cls_buf = ctypes.create_unicode_buffer(128)
+        user32.GetClassNameW(hwnd, cls_buf, 128)
+        if cls_buf.value != class_name:
+            return True
+        if title_needle:
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            title_buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, title_buf, length + 1)
+            if title_needle not in title_buf.value.lower():
+                return True
+        matches.append(int(hwnd))
+        return True
+
+    try:
+        user32.EnumWindows(_callback, 0)
+    except Exception:
+        pass
+    return matches
+
+
+def bring_window_to_foreground(hwnd: int) -> bool:
+    """Restores and brings a Win32 window handle to the foreground, bypassing background lock."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    sw_restore = 9
+    sw_show = 5
+    try:
+        user32.AllowSetForegroundWindow(-1)
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, sw_restore)
+        else:
+            user32.ShowWindow(hwnd, sw_show)
+
+        fg_hwnd = user32.GetForegroundWindow()
+        cur_tid = kernel32.GetCurrentThreadId()
+        fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+        attached = False
+        if fg_tid and fg_tid != cur_tid:
+            attached = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(cur_tid, fg_tid, False)
+        return True
+    except Exception:
+        return False
+
+
+def focus_existing_app_window(title_substr: str = "AutoClipStream") -> bool:
+    """Brings an existing Edge/Chrome --app window for AutoClipStream to the foreground."""
+    for hwnd in _enum_windows_by_class("Chrome_WidgetWin_1", title_substr):
+        if bring_window_to_foreground(hwnd):
+            return True
+    return False
+
+
+def close_existing_app_windows(title_substr: str = "AutoClipStream") -> None:
+    """Posts WM_CLOSE to any open Edge/Chrome --app window belonging to AutoClipStream."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    wm_close = 0x0010
+    for hwnd in _enum_windows_by_class("Chrome_WidgetWin_1", title_substr):
+        try:
+            user32.PostMessageW(hwnd, wm_close, 0, 0)
+        except Exception:
+            pass
+
+
+def open_folder_foreground(target_path: Path) -> None:
+    """Opens a folder in Windows Explorer and brings its window to the foreground."""
+    target_path.mkdir(parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    before = set(_enum_windows_by_class("CabinetWClass"))
+    try:
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)
+    except Exception:
+        pass
+    os.startfile(str(target_path))
+
+    folder_name = target_path.name.lower()
+
+    def _focus_explorer() -> None:
+        deadline = time.time() + 1.5
+        while time.time() < deadline:
+            current = _enum_windows_by_class("CabinetWClass")
+            new_hwnds = [h for h in current if h not in before]
+            if new_hwnds:
+                bring_window_to_foreground(new_hwnds[0])
+                return
+            if folder_name:
+                named = _enum_windows_by_class("CabinetWClass", folder_name)
+                if named:
+                    bring_window_to_foreground(named[0])
+                    return
+            time.sleep(0.08)
+
+    threading.Thread(target=_focus_explorer, daemon=True, name="explorer-focus").start()
+
+
