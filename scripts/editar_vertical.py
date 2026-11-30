@@ -427,26 +427,10 @@ def render_watermark_png(
 
 
 def load_whisper_model():
-    """Carrega faster-whisper usando perfil de hardware com fallback para CPU."""
-    from faster_whisper import WhisperModel
-    from config import load_channels_config
-    from hardware_profile import resolve_whisper_settings
+    """Carrega faster-whisper usando perfil de hardware com retry e fallback para CPU."""
+    from hardware_profile import load_whisper_model_resilient
 
-    padroes = load_channels_config().get("padroes", {})
-    rec_model, rec_device, rec_compute = resolve_whisper_settings(padroes)
-    model_name = rec_model or WHISPER_MODEL
-    device = (rec_device or WHISPER_DEVICE or "cpu").lower()
-
-    if device == "cuda":
-        for ctype in (rec_compute if rec_compute != "auto" else "float16", "float16", "int8"):
-            try:
-                print(f"Carregando faster-whisper '{model_name}' em CUDA ({ctype})...")
-                return WhisperModel(model_name, device="cuda", compute_type=ctype)
-            except Exception as err:
-                print(f"[AVISO] CUDA ({ctype}) indisponível ({err}).")
-
-    print(f"Carregando faster-whisper '{model_name}' em CPU (int8)...")
-    return WhisperModel(model_name, device="cpu", compute_type="int8")
+    return load_whisper_model_resilient()
 
 
 def _apply_word_corrections(

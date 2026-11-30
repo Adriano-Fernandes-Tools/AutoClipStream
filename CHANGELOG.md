@@ -1,5 +1,10 @@
 # Changelog
 
+## Versao 1.1.1
+- Auto-transcricao Whisper sob demanda ao clicar em "Gerar Cortes" quando o bloco ainda nao foi transcrito e o Whisper nao estiver desativado, mantendo logs honestos sobre `.srt`.
+- Loader resiliente para Whisper (`load_whisper_model_resilient`) com retry contra bloqueio momentaneo de arquivo (`model.bin`) no Windows apos download e `HF_HUB_DISABLE_XET`.
+- Remocao de sufixos internos entre parenteses (`02_para_processar`, `03_em_processamento`, `04_para_edicao`, `estado_live.md`) na interface web.
+
 ## Versao 1.1.0
 - Plugins multimodais integrados: deteccao de mudancas de cena via FFmpeg (`scene_detector.py`), OCR nativo do Windows com filtros especificos por jogo (GTA, Fortnite, FPS, LoL) e suporte ao `llama.cpp` no plugin de visao, sempre com timestamps reais.
 - Nova aba "Clipes & Analytics" na interface web com Mini Player HTML5 (streaming HTTP 206 + toggle de legenda WebVTT) e Dashboard interativo de picos de emocao (Audio, Transcricao, Chat IRC e Visao/Cenas).

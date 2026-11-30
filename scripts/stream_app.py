@@ -643,6 +643,71 @@ def _resolve_transcript_json(mkv_path: Path, pre_dir: Path) -> Path | None:
     return None
 
 
+def _write_clip_srt(
+    mkv_path: Path,
+    pre_dir: Path,
+    inicio: float,
+    dur_corte: float,
+    clip_file: Path,
+) -> bool:
+    """Writes sibling .srt for a cut clip when transcript JSON exists."""
+    tr_at_cut = _resolve_transcript_json(mkv_path, pre_dir)
+    if tr_at_cut is None or not tr_at_cut.exists():
+        return False
+    try:
+        raw_tr = json.loads(tr_at_cut.read_text(encoding="utf-8"))
+        segs = raw_tr if isinstance(raw_tr, list) else raw_tr.get("segments", [])
+        if not segs:
+            return False
+        gerar_srt_trecho(segs, inicio, dur_corte, clip_file.with_suffix(".srt"))
+        return clip_file.with_suffix(".srt").exists()
+    except Exception:
+        return False
+
+
+def _run_pre_transcribe_sync(
+    channel: str,
+    mkv_path: Path,
+    cancel_ev: threading.Event | None = None,
+) -> bool:
+    """Runs Whisper pre-transcription synchronously for one block, forwarding logs."""
+    cmd = build_script_command(
+        "preparar_lote.py",
+        ["--canal", channel, "--pre-transcrever", str(mkv_path)],
+    )
+    append_log("WHISPER", f"Transcrevendo áudio com Whisper: {mkv_path.name}...", channel=channel)
+    try:
+        env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            creationflags=SUBPROCESS_FLAGS,
+        )
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            if cancel_ev is not None and cancel_ev.is_set():
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+                return False
+            line = raw_line.rstrip()
+            if line:
+                append_log("WHISPER", line, channel=channel)
+        rc = proc.wait()
+        return rc == 0
+    except Exception as exc:
+        append_log("WHISPER", f"Aviso na transcrição Whisper: {exc}", channel=channel)
+        return False
+
+
 def _momento_priority(m: dict[str, Any]) -> float:
     """Rank score prioritizing AI and vision detections over raw keyword spikes."""
     base = float(m.get("score", 0))
@@ -1052,17 +1117,9 @@ class AutoClipWatcher:
                                     clip_file = out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4"
                                     _cortar_trecho(mkv_path, clip_file, inicio, dur_corte, modo_copia=False, encoder="auto", channel=ch_name)
 
-                                    # Resolve transcript at cut time — file may have been moved to a batch folder
-                                    tr_at_cut = _resolve_transcript_json(mkv_path, pre_dir)
-                                    try:
-                                        if tr_at_cut is not None and tr_at_cut.exists():
-                                            raw_tr = json.loads(tr_at_cut.read_text(encoding="utf-8"))
-                                            segs = raw_tr if isinstance(raw_tr, list) else raw_tr.get("segments", [])
-                                            gerar_srt_trecho(segs, inicio, dur_corte, clip_file.with_suffix(".srt"))
-                                    except Exception:
-                                        pass
-
-                                    append_log("AUTO-CLIP", f"★ Clip e legenda (.srt) extraídos ({format_mmss(inicio)} -> {format_mmss(inicio+dur_corte)}): {clip_file.name}", channel=ch_name)
+                                    srt_ok = _write_clip_srt(mkv_path, pre_dir, inicio, dur_corte, clip_file)
+                                    lbl = "★ Clip e legenda (.srt) extraídos" if srt_ok else "★ Clip extraído (sem transcrição)"
+                                    append_log("AUTO-CLIP", f"{lbl} ({format_mmss(inicio)} -> {format_mmss(inicio+dur_corte)}): {clip_file.name}", channel=ch_name)
                                     cortes_feitos += 1
 
                                 deletar_bloco = bool((entry or {}).get("deletar_bloco_apos_clip", False))
@@ -2097,6 +2154,11 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                     append_log("AUTO-CLIP", f"Nenhum vídeo na fila ou em lotes para {channel}.", channel=channel)
                     return
 
+                ch_config = dict(padroes)
+                if entry:
+                    ch_config.update({k: v for k, v in entry.items() if v is not None})
+                modo_tr = str(ch_config.get("modo_transcricao", "manual")).strip().lower()
+
                 cortes_total = 0
                 for mkv_path in mkv_files:
                     if cancel_ev.is_set():
@@ -2104,12 +2166,23 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                         break
 
                     transcript_json = _resolve_transcript_json(mkv_path, pre_dir)
-                    append_log("AUTO-CLIP", f"Analisando: {mkv_path.name}...", channel=channel)
+                    if transcript_json is None and not is_from_lote and modo_tr != "desativado":
+                        _run_pre_transcribe_sync(channel, mkv_path, cancel_ev=cancel_ev)
+                        if cancel_ev.is_set():
+                            append_log("AUTO-CLIP", f"Análise de cortes interrompida pelo usuário para '{channel}'.", channel=channel)
+                            break
+                        transcript_json = _resolve_transcript_json(mkv_path, pre_dir)
+
+                    if transcript_json is not None:
+                        append_log("AUTO-CLIP", f"Analisando com Whisper + áudio + chat/cenas: {mkv_path.name}...", channel=channel)
+                    else:
+                        append_log("AUTO-CLIP", f"Analisando sem transcrição (áudio + chat/cenas): {mkv_path.name}...", channel=channel)
+
                     analysis = analyze_block(
                         channel,
                         mkv_path,
                         transcript_json,
-                        padroes,
+                        ch_config,
                         jogo=resolved_jogo,
                     )
                     save_auto_markers(channel, mkv_path.stem, analysis)
@@ -2155,16 +2228,9 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                                 _cortar_trecho(mkv_path, clip_file, inicio, dur_corte, modo_copia=False, encoder="auto", channel=channel)
 
                                 # Resolve transcript at cut time — file may have moved to a batch folder
-                                tr_at_cut = _resolve_transcript_json(mkv_path, pre_dir)
-                                if tr_at_cut is not None and tr_at_cut.exists():
-                                    try:
-                                        raw_tr = json.loads(tr_at_cut.read_text(encoding="utf-8"))
-                                        segs = raw_tr if isinstance(raw_tr, list) else raw_tr.get("segments", [])
-                                        gerar_srt_trecho(segs, inicio, dur_corte, clip_file.with_suffix(".srt"))
-                                    except Exception:
-                                        pass
-
-                                append_log("AUTO-CLIP", f"★ Clip e legenda salvos: {clip_file.name}", channel=channel)
+                                srt_ok = _write_clip_srt(mkv_path, pre_dir, inicio, dur_corte, clip_file)
+                                lbl = "★ Clip e legenda (.srt) salvos" if srt_ok else "★ Clip salvo (sem transcrição)"
+                                append_log("AUTO-CLIP", f"{lbl}: {clip_file.name}", channel=channel)
                                 cortes_total += 1
                                 cortes_bloco += 1
 

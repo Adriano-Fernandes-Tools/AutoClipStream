@@ -89,6 +89,8 @@ if IS_FROZEN:
     _hf_cache.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("HF_HOME", str(_hf_cache))
     os.environ.setdefault("HF_HUB_CACHE", str(_hf_cache))
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     if "SSL_CERT_FILE" not in os.environ:
         try:
             import certifi

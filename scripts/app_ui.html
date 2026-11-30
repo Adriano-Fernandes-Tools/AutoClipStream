@@ -1209,7 +1209,8 @@ details.resumo-box pre {
       <label class="side-label" style="padding:0;" for="modoTranscricaoSelect">Transcrição (Whisper)</label>
       <select id="modoTranscricaoSelect">
         <option value="automatico">Automático (ao fechar bloco)</option>
-        <option value="manual">Manual (só quando eu pedir)</option>
+        <option value="manual">Manual (ao gerar cortes ou transcrever)</option>
+        <option value="desativado">Desativado (sem Whisper)</option>
       </select>
       <div id="modoTranscricaoHint" class="mode-hint">Pré-transcreve cada bloco ao fechar</div>
     </div>
@@ -1935,16 +1936,17 @@ function renderSidebar() {
     }
   }
 
-  const modo = (curCh?.modo_transcricao || data.padroes?.modo_transcricao || 'manual').toLowerCase() === 'automatico' ? 'automatico' : 'manual';
+  const rawModoTr = (curCh?.modo_transcricao || data.padroes?.modo_transcricao || 'manual').toLowerCase();
+  const modo = ['automatico', 'desativado'].includes(rawModoTr) ? rawModoTr : 'manual';
   const sel = document.getElementById('modoTranscricaoSelect');
   const hint = document.getElementById('modoTranscricaoHint');
   if (sel && document.activeElement !== sel && sel.value !== modo) {
     sel.value = modo;
   }
   if (hint) {
-    hint.textContent = modo === 'automatico'
-      ? 'Pré-transcreve cada bloco ao fechar'
-      : 'GPU livre durante a gravação (sob demanda)';
+    if (modo === 'automatico') hint.textContent = 'Pré-transcreve cada bloco ao fechar';
+    else if (modo === 'desativado') hint.textContent = 'Análise rápida sem transcrição Whisper';
+    else hint.textContent = 'Transcreve sob demanda ao gerar cortes';
   }
 
   const rawModoCorte = (curCh?.modo_corte || data.padroes?.modo_corte || (data.padroes?.modo_analise === 'automatico' ? 'automatico' : 'manual')).toLowerCase();
@@ -2223,7 +2225,7 @@ function renderDetailsAreas(det, forceEstadoOverwrite = false) {
   if (filaBox) {
     const files = det.fila_arquivos || [];
     if (!files.length) {
-      filaBox.innerHTML = '<div class="section-sub">Nenhum arquivo aguardando na fila (02_para_processar/).</div>';
+      filaBox.innerHTML = '<div class="section-sub">Nenhum arquivo aguardando na fila.</div>';
     } else {
       filaBox.innerHTML = `<div class="fila-list">${files.map(f => `
         <div class="fila-item">
@@ -2294,7 +2296,7 @@ function renderMain() {
         </div>
       </div>
     `).join('')
-    : '<div class="section-sub">Nenhum lote em análise em 03_em_processamento/.</div>';
+    : '<div class="section-sub">Nenhum lote em análise no momento.</div>';
 
   const lotesEdicaoHtml = (ch.lotes_edicao || []).length
     ? ch.lotes_edicao.map(l => {
@@ -2317,20 +2319,20 @@ function renderMain() {
             <div class="lote-actions">
               <button class="btn btn-sm" onclick="openSubdir('${escapeHtml(ch.nome)}','04_para_edicao/${escapeHtml(l.lote_id)}')">&#128194; Abrir pasta</button>
               <button class="btn btn-sm" ${jobRunning ? 'disabled' : ''} onclick="cutLote('${escapeHtml(ch.nome)}','${escapeHtml(l.lote_id)}')">&#9986; Cortar MP4s</button>
-              <button class="btn btn-ghost btn-sm" onclick="exportTimelineLote('${escapeHtml(ch.nome)}','${escapeHtml(l.lote_id)}','edl')">DaVinci (.edl)</button>
+              <button class="btn btn-ghost btn-sm" onclick="exportTimelineLote('${escapeHtml(ch.nome)}','${escapeHtml(l.lote_id)}','edl')">DaVinci</button>
               <button class="btn btn-ghost btn-sm" onclick="exportTimelineLote('${escapeHtml(ch.nome)}','${escapeHtml(l.lote_id)}','capcut')">CapCut</button>
             </div>
           </div>
           ${l.resumo_exists ? `
             <details class="resumo-box">
-              <summary>Ver resumo_lote.md (marcadores e descartes)</summary>
+              <summary>Ver resumo do lote</summary>
               <pre id="resumoPre_${escapeHtml(l.lote_id)}">Carregando...</pre>
             </details>
           ` : ''}
         </div>
       `;
     }).join('')
-    : '<div class="section-sub">Nenhum lote finalizado em 04_para_edicao/ ainda.</div>';
+    : '<div class="section-sub">Nenhum lote finalizado ainda.</div>';
 
   mainEl.innerHTML = `
     <div class="channel-header">
@@ -2425,7 +2427,7 @@ function renderMain() {
     <div class="tabs-bar">
       <button class="tab-btn ${state.activeTab === 'lotes' ? 'active' : ''}" onclick="switchTab('lotes')">Lotes &amp; Timelines</button>
       <button class="tab-btn ${state.activeTab === 'clips' ? 'active' : ''}" onclick="switchTab('clips')">Clipes &amp; Analytics</button>
-      <button class="tab-btn ${state.activeTab === 'estado' ? 'active' : ''}" onclick="switchTab('estado')">Estado da Live (estado_live.md)</button>
+      <button class="tab-btn ${state.activeTab === 'estado' ? 'active' : ''}" onclick="switchTab('estado')">Diário da Live</button>
       <button class="tab-btn ${state.activeTab === 'logs' ? 'active' : ''}" onclick="switchTab('logs')">Log ao Vivo</button>
     </div>
 
@@ -2433,8 +2435,8 @@ function renderMain() {
       ${(ch.manual_markers || []).length ? `
         <div class="section-card">
           <div class="section-head">
-            <span class="section-title">&#9733; Pontos marcados ao vivo (aguardando lote)</span>
-            <span class="section-sub">Entram como marcadores azuis no XML e têm prioridade para a IA</span>
+            <span class="section-title">&#9733; Pontos marcados ao vivo</span>
+            <span class="section-sub">Entram como marcadores no XML e têm prioridade para a IA</span>
           </div>
           <div class="manual-marker-list">
             ${ch.manual_markers.map(m => `
@@ -2453,7 +2455,7 @@ function renderMain() {
 
       <div class="section-card">
         <div class="section-head">
-          <span class="section-title">Blocos na fila (02_para_processar)</span>
+          <span class="section-title">Blocos na fila</span>
           <button class="btn btn-sm" onclick="loadDetails('${escapeHtml(ch.nome)}')">Atualizar fila</button>
         </div>
         <div id="filaArquivosBox"><div class="section-sub">Carregando...</div></div>
@@ -2461,16 +2463,16 @@ function renderMain() {
 
       <div class="section-card">
         <div class="section-head">
-          <span class="section-title">Em análise (03_em_processamento)</span>
-          <span class="section-sub">Depois de preparar o lote, peça no chat para a IA criar o decisao_lote.json</span>
+          <span class="section-title">Em análise</span>
+          <span class="section-sub">Lotes aguardando análise da IA para virar timeline</span>
         </div>
         ${lotesProcHtml}
       </div>
 
       <div class="section-card">
         <div class="section-head">
-          <span class="section-title">Prontos para o Premiere (04_para_edicao)</span>
-          <span class="section-sub">Importe o .xml no Premiere com File &gt; Import</span>
+          <span class="section-title">Prontos para Edição</span>
+          <span class="section-sub">Exporte para Premiere, DaVinci Resolve ou CapCut</span>
         </div>
         ${lotesEdicaoHtml}
       </div>
@@ -2481,7 +2483,7 @@ function renderMain() {
         <div class="section-head">
           <div>
             <div class="section-title">Mini Player &amp; Biblioteca de Cortes</div>
-            <div class="section-sub">Assista com legendas SRT e converta para Vertical 9:16 (Shorts / Reels)</div>
+            <div class="section-sub">Assista com legendas SRT e converta para Vertical 9:16</div>
           </div>
           <div style="display:flex;gap:6px;">
             <button class="btn btn-sm" onclick="loadClipsAndAnalytics('${escapeHtml(ch.nome)}')">Atualizar</button>
@@ -2511,7 +2513,7 @@ function renderMain() {
       <div class="section-card">
         <div class="section-head">
           <div>
-            <div class="section-title">Diário vivo da live (estado_live.md)</div>
+            <div class="section-title">Diário vivo da live</div>
             <div class="section-sub">Contexto lido pela IA para entender missões, desafios e piadas entre rodadas</div>
           </div>
           <div style="display:flex;gap:8px;">
@@ -4160,7 +4162,7 @@ function renderClipsSectionOnly() {
 
   const clips = state.clipsCache[chName] || [];
   if (!clips.length) {
-    container.innerHTML = '<div class="empty-state">Nenhum corte MP4 encontrado ainda em 05_cortes_extraidos/. Clique em "Gerar Cortes" ou "Cortar MP4s" em um lote.</div>';
+    container.innerHTML = '<div class="empty-state">Nenhum corte MP4 encontrado ainda. Clique em "Gerar Cortes" ou "Cortar MP4s" em um lote.</div>';
     return;
   }
 
