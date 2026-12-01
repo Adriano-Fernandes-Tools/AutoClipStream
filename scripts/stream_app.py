@@ -1361,6 +1361,9 @@ def build_state_payload() -> dict[str, Any]:
         "canais": canais_out,
         "recording_active_count": RECORDER_MGR.active_count(),
         "job": JOB_MGR.snapshot(),
+        "analyzing": {
+            ch: {"cancelling": ev.is_set()} for ch, ev in list(ANALYZE_CANCEL_EVENTS.items())
+        },
         "logs": get_logs_payload([c["nome"] for c in canais_out], 150),
         "server_info": {
             "port": PORT,

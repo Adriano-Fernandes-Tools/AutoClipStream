@@ -1394,7 +1394,14 @@ button.chip:hover { border-color: var(--accent-border); }
 .log-sep { width: 1px; height: 18px; background: var(--hairline-strong); margin: 0 3px; }
 .log-search { margin-left: auto; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--hairline-strong); background: var(--bg-input); width: 200px; color: var(--text-dim); }
 .log-search input { background: none; border: none; outline: none; font-size: 11.5px; width: 100%; color: var(--text); font-family: inherit; }
-.log-console { border: none; border-radius: 0; padding: 6px 0; height: calc(100vh - 380px); background: transparent; }
+.log-console { border: none; border-radius: 0; padding: 6px 0; height: 420px; max-height: none; min-height: 0; background: transparent; }
+/* Na aba de log, o console ocupa o espaço restante da janela (sem rolagem da página em FHD). */
+.main { display: flex; flex-direction: column; }
+#mainContent.fill { flex: 1; min-height: 520px; }
+#mainContent.fill .ch-body { flex: 1; min-height: 0; padding-bottom: 18px; }
+#mainContent.fill #tab-logs.active { flex: 1; min-height: 0; }
+#mainContent.fill .log-wrap { flex: 1; min-height: 260px; }
+#mainContent.fill .log-console { flex: 1; height: auto; min-height: 160px; }
 .log-line { display: grid; grid-template-columns: 62px 112px minmax(0, 1fr); gap: 10px; padding: 2px 14px; border-left: 2px solid transparent; }
 .log-line:hover { background: rgba(255,255,255,.025); }
 .log-line.warn { border-left-color: var(--amber); background: rgba(245,158,11,.05); }
@@ -2373,7 +2380,7 @@ function renderSidebar() {
   }
 
   const listEl = document.getElementById('channelList');
-  const listSig = JSON.stringify([state.selectedChannel, state.data?.job?.running, state.data?.job?.channel, state.data?.job?.last_message,
+  const listSig = JSON.stringify([state.selectedChannel, state.data?.analyzing, state.data?.job?.running, state.data?.job?.channel, state.data?.job?.last_message,
     (data.canais || []).map(c => [c.nome, c.ativo, c.recording, c.recording_since, c.last_error, c.counts?.['02_para_processar'], c.plataforma])]);
   if (listEl.dataset.sig === listSig) return;
   listEl.dataset.sig = listSig;
@@ -2420,6 +2427,7 @@ function channelStatus(ch) {
   const plat = platInfo(ch.plataforma).label;
   const job = state.data?.job;
   if (ch.recording) return { dot: 'rec', cls: 'rec', text: `● Gravando${ch.recording_since ? ' desde ' + ch.recording_since : ''}` };
+  if (state.data?.analyzing?.[ch.nome]) return { dot: 'work', cls: 'work', text: 'Gerando cortes…' };
   if (job?.running && job.channel === ch.nome) {
     const kinds = { transcrever: 'Transcrevendo…', 'auto-whisper': 'Transcrevendo…', preparar: 'Preparando p/ edição…', 'preparar-lote': 'Preparando p/ edição…', finalizar: 'Gerando XML com IA…', cortar: 'Cortando MP4s…', vertical: 'Renderizando 9:16…' };
     return { dot: 'work', cls: 'work', text: kinds[String(job.kind || '').toLowerCase()] || 'Processando…' };
@@ -2587,6 +2595,21 @@ function renderJobBanner() {
   const dismissBtn = document.getElementById('btnDismissError');
   const cancelBtn = document.getElementById('btnCancelActiveJob');
 
+  // Análise manual de cortes ("Gerar cortes") roda fora do JOB_MGR: mostra a faixa também para ela.
+  const analyzing = state.data?.analyzing || {};
+  const anChannels = Object.keys(analyzing);
+  if (!job?.running && anChannels.length) {
+    const ch = anChannels.includes(state.selectedChannel) ? state.selectedChannel : anChannels[0];
+    const cancelling = Boolean(analyzing[ch]?.cancelling);
+    const lastClipLog = (state.data?.logs?.channels?.[ch] || []).filter(l => String(l.source).toUpperCase() === 'AUTO-CLIP').slice(-1)[0];
+    banner.className = 'job-banner visible';
+    dismissBtn.style.display = 'none';
+    if (cancelBtn) cancelBtn.style.display = cancelling ? 'none' : 'inline-flex';
+    textEl.textContent = cancelling
+      ? `⏳ Cancelando a geração de cortes (${ch})…`
+      : `✂️ Gerando cortes (${ch}) — ${lastClipLog?.text || 'analisando blocos...'}`;
+    return;
+  }
   if (!job) {
     banner.className = 'job-banner';
     return;
@@ -2714,7 +2737,9 @@ function renderMain() {
   }
 
   const isExample = (ch.url || '').toUpperCase().includes('EXEMPLO');
-  const jobRunning = Boolean(state.data?.job?.running);
+  const chAnalyzing = Boolean(state.data?.analyzing?.[ch.nome]);
+  const jobRunning = Boolean(state.data?.job?.running) || chAnalyzing;
+  const chBusy = chAnalyzing || (Boolean(state.data?.job?.running) && state.data?.job?.channel === ch.nome);
   const c = ch.counts || {};
   const det = state.detailsCache[ch.nome];
 
@@ -2815,6 +2840,7 @@ function renderMain() {
     }).join('')
     : '<div class="empty-line">Nenhum lote pronto para edição ainda.</div>';
 
+  mainEl.classList.toggle('fill', state.activeTab === 'logs');
   const logCounts = countLogLevels();
   const nClips = new Set((state.clipsCache[ch.nome] || []).map(clipGroupKey)).size;
 
@@ -2838,6 +2864,7 @@ function renderMain() {
           <button class="btn btn-sm" ${jobRunning || (fila === 0 && emAnalise === 0) ? 'disabled' : ''} title="${(fila === 0 && emAnalise === 0) ? 'Nenhum vídeo na fila ou em lotes' : 'Gera cortes a partir da fila ou dos lotes em análise'}" onclick="analyzeChannelClips('${nomeEsc}')">&#9986; Gerar cortes</button>
           <button class="btn btn-sm" ${jobRunning || fila === 0 ? 'disabled' : ''} title="${fila === 0 ? 'Fila vazia' : 'Prepara um lote para edição (Premiere, DaVinci, CapCut)'}" onclick="prepareChannel('${nomeEsc}')">&#128230; Preparar p/ Edição</button>
         </div>
+        ${chBusy ? `<button class="btn btn-red btn-sm" onclick="cancelActiveJob()" title="Cancela a tarefa em execução deste canal (corte, transcrição, preparo…)">&#9940; Cancelar tarefa</button>` : ''}
         <button class="icon-btn" title="Configurar canal" onclick="openChannelDrawer()">&#9881;</button>
       </div>
     </div>
@@ -3142,6 +3169,7 @@ async function refreshState() {
       jogo: ch?.jogo,
       catDet: ch?.categoria_detectada,
       jobRunning: data?.job?.running,
+      analyzing: JSON.stringify(data?.analyzing || {}),
       jobText: data?.job?.text,
       detailsLen: state.detailsCache?.[ch?.nome]?.resumos?.length,
     });
