@@ -1,5 +1,9 @@
 # Changelog
 
+## Versao 1.1.5
+- Aumentada a altura do console de logs (`height: calc(100vh - 340px)`) para acompanhar a parte inferior da janela sem deixar espaço vazio.
+- Inicializacao automatica da IA Local (`llama.cpp`) antes de rodar analises que precisam de IA caso ela esteja selecionada mas ainda nao carregada.
+
 ## Versao 1.1.4
 - Corrigida a pré-transcrição automática sob demanda em `Gerar Cortes` (`_run_pre_transcribe_sync` passava uma lista aninhada para `build_script_command`, causando `expected str, bytes or os.PathLike object, not list`).
 - Corrigida a exclusão de clipes 9:16 (e demais MP4s) em `Clipes & Analytics`: o player HTML5 é descarregado antes da exclusão no Windows e erros de permissão agora são reportados corretamente.
