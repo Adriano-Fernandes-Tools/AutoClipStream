@@ -587,7 +587,11 @@ def analyze_block(
         try:
             from chat_capture import analyze_chat_log
 
-            chat_res = analyze_chat_log(chat_path, fallback_lang=transcript_lang)
+            chat_res = analyze_chat_log(
+                chat_path,
+                fallback_lang=transcript_lang,
+                force_lang=transcript_lang if transcript_segs else None,
+            )
             chat_score = float(chat_res.get("chat_score", 0.0))
             chat_peaks = chat_res.get("peaks", [])
             chat_lang = str(chat_res.get("lang") or transcript_lang)

@@ -1,5 +1,12 @@
 # Changelog
 
+## Versao 1.1.4
+- Corrigida a pré-transcrição automática sob demanda em `Gerar Cortes` (`_run_pre_transcribe_sync` passava uma lista aninhada para `build_script_command`, causando `expected str, bytes or os.PathLike object, not list`).
+- Corrigida a exclusão de clipes 9:16 (e demais MP4s) em `Clipes & Analytics`: o player HTML5 é descarregado antes da exclusão no Windows e erros de permissão agora são reportados corretamente.
+- Dashboard de `Clipes & Analytics`: pontos do gráfico e linhas de momentos que geraram clipes agora aparecem destacados em laranja (`Clipe gerado`).
+- Legenda pop do Estúdio Vertical 9:16 agora usa cor de destaque diferente (`ciano`/`rosa`) quando detecta idioma diferente do idioma principal da live.
+- Análise de chat (`chat_capture.py`) agora segue o idioma detectado na transcrição do vídeo quando disponível.
+
 ## Versao 1.1.3
 - Corrigido bug na interface em que os seletores de "Potencia do Whisper" e "Dispositivo Whisper" em Configuracoes Globais voltavam para "Automatico" apos ~2 segundos durante o polling de status.
 - Melhorada a deteccao e fallback CUDA do Whisper: registra DLLs CUDA locais (`bin/llama/`), reduz o limiar minimo de VRAM livre para `1200 MB` usando `int8_float16` quando a GPU compartilha memoria com o `llama.cpp`, e registra no log o motivo exato caso caia para CPU.
