@@ -10,6 +10,27 @@ $Version = python -c "import sys; sys.path.insert(0, 'scripts'); import version;
 $Version = $Version.Trim()
 Write-Host "Building AutoClipStream v$Version..." -ForegroundColor Cyan
 
+Write-Host "Checking faster-whisper / PyAV decode compatibility..." -ForegroundColor Cyan
+@'
+import io, wave
+import sys
+sys.path.insert(0, "scripts")
+from hardware_profile import _ensure_pyav_open_compat
+_ensure_pyav_open_compat()
+import av, faster_whisper.audio as fa
+buf = io.BytesIO()
+with wave.open(buf, "wb") as w:
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(16000)
+    w.writeframes(b"\x00\x00" * 1600)
+buf.seek(0)
+arr = fa.decode_audio(buf, sampling_rate=16000)
+assert len(arr) == 1600, f"Unexpected decoded length: {len(arr)}"
+print(f"  OK decode_audio (av={av.__version__})")
+'@ | python -
+if ($LASTEXITCODE -ne 0) { throw "faster-whisper / PyAV compatibility check failed." }
+
 if (Test-Path "dist\AutoClipStream") { Remove-Item -Recurse -Force "dist\AutoClipStream" }
 if (Test-Path "build") { Remove-Item -Recurse -Force "build" }
 

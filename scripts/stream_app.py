@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -3190,9 +3191,16 @@ def _dispatch_worker_or_module(argv: list[str]) -> int | None:
             print(f"[ERROR] Unknown worker: {stem}", file=sys.stderr)
             return 2
         sys.argv = [f"{stem}.py", *argv[2:]]
-        mod = importlib.import_module(stem)
-        ret = mod.main()
-        return int(ret or 0)
+        try:
+            mod = importlib.import_module(stem)
+            ret = mod.main()
+            return int(ret or 0)
+        except SystemExit as exc:
+            code = exc.code
+            return int(code) if isinstance(code, int) else (0 if code is None else 1)
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            return 1
 
     if len(argv) >= 2 and argv[0] == "--module":
         mod_name = argv[1]
