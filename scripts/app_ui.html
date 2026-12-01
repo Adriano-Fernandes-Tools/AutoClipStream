@@ -4135,6 +4135,14 @@ async function deleteSelectedClip(idx) {
   const item = clips[idx];
   if (!item) return;
   if (!confirm(`Excluir permanentemente o clipe '${item.name}'?`)) return;
+  const vid = document.getElementById('clipPreviewVideo');
+  if (vid) {
+    try {
+      vid.pause();
+      vid.removeAttribute('src');
+      vid.load();
+    } catch (_) {}
+  }
   try {
     await api('/api/clips/delete', { method: 'POST', body: JSON.stringify({ path: item.path }) });
     showToast('Clipe excluído.');
@@ -4235,10 +4243,11 @@ function renderAnalyticsSectionOnly() {
   const momentosHtml = momentos.length
     ? `<div style="display:flex;flex-direction:column;gap:5px;max-height:170px;overflow-y:auto;">
         ${momentos.map(m => `
-          <div class="manual-marker-row" style="padding:6px 9px;">
+          <div class="manual-marker-row" style="padding:6px 9px;${m.clipped ? 'border-color:rgba(249,115,22,0.55);background:rgba(249,115,22,0.08);' : ''}">
             <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-              <span class="badge badge-purple">${formatMmSs(m.segundo)}</span>
+              <span class="badge ${m.clipped ? 'badge-yellow' : 'badge-purple'}">${formatMmSs(m.segundo)}</span>
               <span class="badge badge-dim">${escapeHtml(m.tipo || 'pico')}</span>
+              ${m.clipped ? '<span class="badge" style="background:rgba(249,115,22,0.2);color:#fb923c;border:1px solid rgba(249,115,22,0.45);">Clipe gerado</span>' : ''}
               <span style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(m.descricao || '')}">${escapeHtml(m.descricao || 'Momento detectado')}</span>
             </div>
             <span class="badge badge-green">${Math.round(Number(m.score) || 0)}/100</span>
@@ -4263,6 +4272,7 @@ function renderAnalyticsSectionOnly() {
         <span><span class="chart-dot" style="background:#a78bfa;"></span>Transcrição</span>
         <span><span class="chart-dot" style="background:#facc15;"></span>Chat</span>
         <span><span class="chart-dot" style="background:#4ade80;"></span>Cenas / OCR / Visão</span>
+        <span><span class="chart-dot" style="background:#f97316;"></span>Clipe gerado</span>
         <span style="margin-left:auto;color:var(--text-dim);">Passe o mouse no gráfico para ver os detalhes</span>
       </div>
     </div>
@@ -4357,9 +4367,9 @@ function drawEmotionChart(block) {
   for (const m of (block.momentos || [])) {
     const x = padL + (Math.min(maxT, Number(m.segundo || 0)) / maxT) * plotW;
     const y = padT + plotH - (Math.min(100, Math.max(0, Number(m.score || 0))) / 100) * plotH;
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = m.clipped ? '#f97316' : '#ffffff';
     ctx.beginPath();
-    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.arc(x, y, m.clipped ? 5.5 : 3.5, 0, Math.PI * 2);
     ctx.fill();
   }
 

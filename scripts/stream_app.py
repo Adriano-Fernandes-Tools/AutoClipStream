@@ -674,7 +674,10 @@ def _run_pre_transcribe_sync(
     """Runs Whisper pre-transcription synchronously for one block, forwarding logs."""
     cmd = build_script_command(
         "preparar_lote.py",
-        ["--canal", channel, "--pre-transcrever", str(mkv_path)],
+        "--canal",
+        channel,
+        "--pre-transcrever",
+        str(mkv_path),
     )
     append_log("WHISPER", f"Transcrevendo áudio com Whisper: {mkv_path.name}...", channel=channel)
     try:
@@ -2815,7 +2818,15 @@ class StreamAppHandler(BaseHTTPRequestHandler):
         if safe_path.suffix.lower() != ".mp4" or not safe_path.exists():
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Clipe MP4 não encontrado."})
             return
-        for cand in (safe_path, safe_path.with_suffix(".srt"), safe_path.with_suffix(".meta.json")):
+        try:
+            safe_path.unlink(missing_ok=True)
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.CONFLICT,
+                {"error": f"Não foi possível excluir '{safe_path.name}': {exc}"},
+            )
+            return
+        for cand in (safe_path.with_suffix(".srt"), safe_path.with_suffix(".meta.json")):
             try:
                 cand.unlink(missing_ok=True)
             except Exception:
@@ -2836,6 +2847,17 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             for jf in json_files[:15]:
                 try:
                     data = json.loads(jf.read_text(encoding="utf-8-sig"))
+                    momentos = data.get("momentos") or []
+                    cortes_dir = paths["05_cortes_extraidos"] / f"cortes_{jf.stem}"
+                    clipped_secs: list[int] = []
+                    if cortes_dir.exists():
+                        for mp4 in cortes_dir.glob("*.mp4"):
+                            m_sec = re.search(r"_(\d+)s\.mp4$", mp4.name)
+                            if m_sec:
+                                clipped_secs.append(int(m_sec.group(1)))
+                    for m in momentos:
+                        sec = float(m.get("segundo") or 0.0)
+                        m["clipped"] = any(abs(sec - cs) <= 5.0 for cs in clipped_secs)
                     blocks.append(
                         {
                             "stem": jf.stem,
@@ -2847,7 +2869,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                             "visual_score": float(data.get("visual_score") or 0.0),
                             "ai_score": data.get("ai_score"),
                             "duration_sec": float(data.get("duration_sec") or 600.0),
-                            "momentos": data.get("momentos") or [],
+                            "momentos": momentos,
                             "timeline_series": data.get("timeline_series") or [],
                             "mtime_str": datetime.fromtimestamp(jf.stat().st_mtime).strftime("%d/%m %H:%M"),
                         }

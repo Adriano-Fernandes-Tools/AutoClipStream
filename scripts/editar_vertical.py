@@ -521,7 +521,7 @@ def transcribe_clip_words(
     ]
     subprocess.run(cmd, check=True, creationflags=SUBPROCESS_FLAGS)
 
-    raw_segments, _ = model.transcribe(
+    raw_segments, info = model.transcribe(
         str(wav_path),
         language=WHISPER_LANGUAGE,
         beam_size=WHISPER_BEAM_SIZE,
@@ -535,6 +535,7 @@ def transcribe_clip_words(
         },
         word_timestamps=True,
     )
+    detected_lang = str(getattr(info, "language", "") or "").strip().lower()
 
     words: list[dict[str, Any]] = []
 
@@ -606,6 +607,8 @@ def transcribe_clip_words(
     for w in words:
         w["start"] = round(max(0.0, w["start"]), 3)
         w["end"] = round(min(duration, max(w["start"] + 0.05, w["end"])), 3)
+        if detected_lang:
+            w["lang"] = detected_lang
 
     return words
 
@@ -918,6 +921,10 @@ def render_vertical_clip(
             print(f"[{clip_id}] {len(words)} palavras cronometradas.")
         else:
             words = []
+        primary_lang = (WHISPER_LANGUAGE or "pt").strip().lower()
+        clip_lang = str(words[0].get("lang") or "").strip().lower() if words else ""
+        if clip_lang and clip_lang != primary_lang:
+            accent_color = "ciano" if accent_color.lower() != "ciano" else "rosa"
         generate_pop_ass(words, accent_color, primary_layout, ass_font_name, ass_path)
 
         loudnorm_filter = build_loudnorm_filter(src_video, in_seg, duration) if has_audio else ""

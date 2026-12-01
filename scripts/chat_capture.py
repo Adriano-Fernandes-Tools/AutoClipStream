@@ -222,6 +222,7 @@ def analyze_chat_log(
     chat_path: Path,
     segment_seconds: int = 10,
     fallback_lang: str = "pt",
+    force_lang: str | None = None,
 ) -> dict[str, Any]:
     """Analisa arquivo .chat.jsonl e retorna idioma detectado, chat_score e picos."""
     if not chat_path or not chat_path.exists():
@@ -244,7 +245,10 @@ def analyze_chat_log(
         return {"chat_score": 0.0, "lang": fallback_lang, "total_msgs": len(records), "peaks": []}
 
     all_texts = [str(r.get("m") or "") for r in records if r.get("m")]
-    detected_lang = detect_chat_language(all_texts, fallback_lang=fallback_lang)
+    if force_lang and force_lang in _REACTION_REGEX_BY_LANG:
+        detected_lang = force_lang
+    else:
+        detected_lang = detect_chat_language(all_texts, fallback_lang=fallback_lang)
     reaction_re = _REACTION_REGEX_BY_LANG.get(detected_lang, _REACTION_REGEX_BY_LANG["pt"])
 
     windows: dict[int, list[dict[str, Any]]] = {}
