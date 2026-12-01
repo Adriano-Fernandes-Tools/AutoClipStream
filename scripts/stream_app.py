@@ -2161,6 +2161,15 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 ch_config = dict(padroes)
                 if entry:
                     ch_config.update({k: v for k, v in entry.items() if v is not None})
+                if str(ch_config.get("ai_backend", "")).strip().lower() == "llamacpp":
+                    try:
+                        from llama_manager import ensure_llama_server_running, is_llama_server_healthy
+
+                        if not is_llama_server_healthy(timeout=1.0):
+                            append_log("LLAMA", "Iniciando IA Local (llama.cpp) automaticamente...", channel=channel)
+                            ensure_llama_server_running(on_progress=lambda m: append_log("LLAMA", m, channel=channel))
+                    except Exception as llama_exc:
+                        append_log("LLAMA", f"Aviso ao iniciar llama.cpp automaticamente: {llama_exc}", channel=channel)
                 modo_tr = str(ch_config.get("modo_transcricao", "manual")).strip().lower()
 
                 cortes_total = 0

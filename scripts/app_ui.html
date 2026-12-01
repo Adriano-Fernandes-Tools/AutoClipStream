@@ -706,7 +706,9 @@ details.resumo-box pre {
   border: 1px solid var(--hairline);
   border-radius: 8px;
   padding: 12px;
-  height: 340px;
+  height: calc(100vh - 340px);
+  min-height: 340px;
+  max-height: 760px;
   overflow-y: auto;
   font-family: var(--font-mono);
   font-size: 11.5px;
