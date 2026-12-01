@@ -67,6 +67,7 @@ from config import (
     build_script_command,
     close_existing_app_windows,
     detect_stream_category,
+    get_live_status,
     ensure_channel_structure,
     focus_existing_app_window,
     format_mmss,
@@ -1252,11 +1253,15 @@ def build_state_payload() -> dict[str, Any]:
                 and (pre_dir / f"{p.stem}.json").exists()
             )
 
-        cat_info = detect_stream_category(url) if url else {"raw": "", "tag": "geral"}
+        # Reconsulta a cada 2 min (em segundo plano) para manter o status ao vivo/offline atualizado.
+        cat_info = detect_stream_category(url, cache_ttl=120.0) if url else {"raw": "", "tag": "geral"}
+        live_info = get_live_status(url) if url else {"live": None, "title": ""}
         canais_out.append(
             {
                 "nome": name,
                 "url": url,
+                "ao_vivo": True if recording else live_info.get("live"),
+                "titulo_live": live_info.get("title", ""),
                 "plataforma": _detect_platform(url),
                 "ativo": bool((entry or {}).get("ativo", False)),
                 "jogo": str((entry or {}).get("jogo") or "auto").strip().lower(),

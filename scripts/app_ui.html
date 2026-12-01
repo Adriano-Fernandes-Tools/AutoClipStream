@@ -1199,6 +1199,9 @@ details.resumo-box pre {
 .ch-avatar .st.work { background: var(--amber); }
 .ch-avatar .st.err { background: var(--red); }
 .ch-avatar .st.idle { background: #4b5566; }
+.ch-avatar .st.live { background: var(--green); box-shadow: 0 0 0 0 rgba(34,197,94,.5); animation: livePulse 2.2s infinite; }
+@keyframes livePulse { 0%,100% { box-shadow: 0 0 0 0 rgba(34,197,94,.5); } 50% { box-shadow: 0 0 0 4px rgba(34,197,94,0); } }
+.ch-info small.live { color: #86efac; }
 @keyframes recPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,.55); } 50% { box-shadow: 0 0 0 4px rgba(239,68,68,0); } }
 .ch-info { min-width: 0; flex: 1; }
 .ch-info b { display: block; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2381,7 +2384,7 @@ function renderSidebar() {
 
   const listEl = document.getElementById('channelList');
   const listSig = JSON.stringify([state.selectedChannel, state.data?.analyzing, state.data?.job?.running, state.data?.job?.channel, state.data?.job?.last_message,
-    (data.canais || []).map(c => [c.nome, c.ativo, c.recording, c.recording_since, c.last_error, c.counts?.['02_para_processar'], c.plataforma])]);
+    (data.canais || []).map(c => [c.nome, c.ativo, c.ao_vivo, c.categoria_detectada, c.recording, c.recording_since, c.last_error, c.counts?.['02_para_processar'], c.plataforma])]);
   if (listEl.dataset.sig === listSig) return;
   listEl.dataset.sig = listSig;
   listEl.innerHTML = '';
@@ -2433,7 +2436,14 @@ function channelStatus(ch) {
     return { dot: 'work', cls: 'work', text: kinds[String(job.kind || '').toLowerCase()] || 'Processando…' };
   }
   if (ch.last_error) return { dot: 'err', cls: 'err', text: 'Erro na gravação' };
+  const cat = ch.categoria_detectada ? ` · ${ch.categoria_detectada}` : '';
+  if (ch.ao_vivo === true) {
+    return ch.ativo
+      ? { dot: 'live', cls: 'live', text: `● Ao vivo${cat}` }
+      : { dot: 'live', cls: 'live', text: `Ao vivo · canal inativo` };
+  }
   if (!ch.ativo) return { dot: 'idle', cls: '', text: `Inativo · ${plat}` };
+  if (ch.ao_vivo == null && ch.url) return { dot: 'idle', cls: '', text: `Verificando… · ${plat}` };
   return { dot: 'idle', cls: '', text: `Offline · ${plat}` };
 }
 
@@ -2759,6 +2769,10 @@ function renderMain() {
     statusPill = '<span class="pill warn">Canal de exemplo — edite com sua URL</span>';
   } else if (ch.last_error) {
     statusPill = '<span class="pill rec">Gravação pausada</span>';
+  } else if (ch.ao_vivo === true) {
+    statusPill = `<span class="pill ok" title="${escapeHtml(ch.titulo_live || '')}"><span class="pulse-dot" style="width:6px;height:6px;"></span>Ao vivo — não está gravando</span>`;
+  } else if (ch.ao_vivo === false && ch.ativo) {
+    statusPill = '<span class="pill off">Offline</span>';
   }
 
   const modoTr = (() => { const m = (ch.modo_transcricao || padroes.modo_transcricao || 'manual').toLowerCase(); return ['automatico', 'desativado'].includes(m) ? m : 'manual'; })();
@@ -3161,6 +3175,7 @@ async function refreshState() {
       lastError: ch?.last_error,
       counts: ch?.counts,
       ativo: ch?.ativo,
+      aoVivo: ch?.ao_vivo,
       modos: [ch?.modo_transcricao, ch?.modo_lote, ch?.modo_xml, ch?.modo_corte, ch?.ai_backend, ch?.deletar_bloco_apos_clip],
       padroes: [data.padroes?.modo_transcricao, data.padroes?.modo_lote, data.padroes?.modo_xml, data.padroes?.modo_corte, data.padroes?.ai_backend],
       preTr: ch?.pre_transcribed_count,
