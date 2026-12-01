@@ -1,5 +1,10 @@
 # Changelog
 
+## Versao 1.1.2
+- Fixada compatibilidade entre `faster-whisper` e `PyAV` (`av>=11.0.0,<19.0.0` em `requirements.txt` + guard em runtime `_ensure_pyav_open_compat`), corrigindo o `TypeError: open() got an unexpected keyword argument 'metadata_errors'` causado pelo PyAV 19 em builds limpos.
+- Workers empacotados (`--worker`) agora capturam excecoes e registram o traceback no log de forma limpa, evitando o dialogo modal bloqueante do PyInstaller no Windows.
+- Adicionado teste rapido de decodificacao `faster-whisper` + `PyAV` no script de build (`build_installer.ps1`).
+
 ## Versao 1.1.1
 - Auto-transcricao Whisper sob demanda ao clicar em "Gerar Cortes" quando o bloco ainda nao foi transcrito e o Whisper nao estiver desativado, mantendo logs honestos sobre `.srt`.
 - Loader resiliente para Whisper (`load_whisper_model_resilient`) com retry contra bloqueio momentaneo de arquivo (`model.bin`) no Windows apos download e `HF_HUB_DISABLE_XET`.

@@ -210,6 +210,40 @@ def resolve_whisper_settings(padroes: dict[str, Any] | None = None) -> tuple[str
     return model_name, device, compute_type
 
 
+def _ensure_pyav_open_compat() -> None:
+    """Strips PyAV <19 kwargs (metadata_errors/metadata_encoding) on PyAV 19+."""
+    try:
+        import av
+    except ImportError:
+        return
+
+    orig_open = getattr(av, "open", None)
+    if orig_open is None or getattr(orig_open, "_acs_pyav_compat", False):
+        return
+
+    try:
+        major = int(str(getattr(av, "__version__", "0")).split(".", 1)[0])
+    except ValueError:
+        major = 0
+
+    if major < 19 and "metadata_errors" in (getattr(orig_open, "__doc__", "") or ""):
+        return
+
+    def _compat_open(*args: Any, **kwargs: Any):
+        try:
+            return orig_open(*args, **kwargs)
+        except TypeError as exc:
+            msg = str(exc)
+            if "metadata_errors" in msg or "metadata_encoding" in msg:
+                kwargs.pop("metadata_errors", None)
+                kwargs.pop("metadata_encoding", None)
+                return orig_open(*args, **kwargs)
+            raise
+
+    _compat_open._acs_pyav_compat = True  # type: ignore[attr-defined]
+    av.open = _compat_open
+
+
 def load_whisper_model_resilient(
     model_name: str = "auto",
     device_override: str | None = None,
@@ -219,6 +253,7 @@ def load_whisper_model_resilient(
     Retries brief Windows Defender / filesystem locks that can occur right after
     downloading large CTranslate2 model.bin blobs.
     """
+    _ensure_pyav_open_compat()
     from config import load_channels_config
     from faster_whisper import WhisperModel
 
