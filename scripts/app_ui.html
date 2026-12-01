@@ -2050,27 +2050,9 @@ function renderSidebar() {
     inApiMod.value = data.padroes?.ai_modelo || '';
   }
 
-  const inputDirCanais = document.getElementById('inputDiretorioCanais');
-  if (inputDirCanais && document.activeElement !== inputDirCanais) {
-    inputDirCanais.value = data.padroes?.diretorio_canais || '';
-  }
-
-  const inputOut = document.getElementById('inputOutputDir');
-  if (inputOut && document.activeElement !== inputOut) {
-    inputOut.value = data.padroes?.output_dir || '';
-  }
-
-  const selWhModel = document.getElementById('selectWhisperModel');
-  if (selWhModel && document.activeElement !== selWhModel) {
-    selWhModel.value = data.padroes?.whisper_model || 'auto';
-  }
-  const selWhDev = document.getElementById('selectWhisperDevice');
-  if (selWhDev && document.activeElement !== selWhDev) {
-    selWhDev.value = data.padroes?.whisper_device || 'auto';
-  }
-  const cbChat = document.getElementById('cbChatCaptureEnabled');
-  if (cbChat && document.activeElement !== cbChat) {
-    cbChat.checked = data.padroes?.chat_capture_enabled !== false;
+  const modalOpen = !!document.getElementById('globalSettingsModal')?.classList.contains('open');
+  if (!modalOpen) {
+    syncGlobalSettingsForm(data);
   }
   const hwBox = document.getElementById('hardwareProfileBox');
   if (hwBox && data.hardware_profile) {
@@ -2081,16 +2063,6 @@ function renderSidebar() {
       `<div><b>CPU/RAM:</b> ${hw.cpu?.cores || '?'} cores / ${hw.cpu?.threads || '?'} threads · ${hw.ram_total_gb || '?'} GB RAM</div>` +
       `<div><b>GPU:</b> ${escapeHtml(gpuTxt)}</div>` +
       `<div><b>Recomendado:</b> Whisper <code>${escapeHtml(hw.recommended?.whisper_model || '')}</code> (${escapeHtml(hw.recommended?.whisper_device || '')})</div>`;
-  }
-
-  const inputMaxClips = document.getElementById('inputMaxClipsPerBlock');
-  if (inputMaxClips && document.activeElement !== inputMaxClips) {
-    inputMaxClips.value = data.padroes?.max_clips_por_bloco ?? 5;
-  }
-
-  const inputClipDur = document.getElementById('inputClipDurationSec');
-  if (inputClipDur && document.activeElement !== inputClipDur) {
-    inputClipDur.value = data.padroes?.duracao_corte_segundos ?? 30;
   }
 
   if (data.server_info) {
@@ -3329,7 +3301,26 @@ document.getElementById('btnDismissError').onclick = () => {
 
 let isExplicitExitAction = false;
 
+function syncGlobalSettingsForm(data) {
+  const pad = data?.padroes || {};
+  const inputDirCanais = document.getElementById('inputDiretorioCanais');
+  if (inputDirCanais) inputDirCanais.value = pad.diretorio_canais || '';
+  const inputOut = document.getElementById('inputOutputDir');
+  if (inputOut) inputOut.value = pad.output_dir || '';
+  const selWhModel = document.getElementById('selectWhisperModel');
+  if (selWhModel) selWhModel.value = pad.whisper_model || 'auto';
+  const selWhDev = document.getElementById('selectWhisperDevice');
+  if (selWhDev) selWhDev.value = pad.whisper_device || 'auto';
+  const cbChat = document.getElementById('cbChatCaptureEnabled');
+  if (cbChat) cbChat.checked = pad.chat_capture_enabled !== false;
+  const inputMaxClips = document.getElementById('inputMaxClipsPerBlock');
+  if (inputMaxClips) inputMaxClips.value = pad.max_clips_por_bloco ?? 5;
+  const inputClipDur = document.getElementById('inputClipDurationSec');
+  if (inputClipDur) inputClipDur.value = pad.duracao_corte_segundos ?? 30;
+}
+
 function openGlobalSettingsModal() {
+  syncGlobalSettingsForm(state.data);
   document.getElementById('globalSettingsModal').classList.add('open');
 }
 

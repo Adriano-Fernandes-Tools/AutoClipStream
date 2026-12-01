@@ -1,5 +1,10 @@
 # Changelog
 
+## Versao 1.1.3
+- Corrigido bug na interface em que os seletores de "Potencia do Whisper" e "Dispositivo Whisper" em Configuracoes Globais voltavam para "Automatico" apos ~2 segundos durante o polling de status.
+- Melhorada a deteccao e fallback CUDA do Whisper: registra DLLs CUDA locais (`bin/llama/`), reduz o limiar minimo de VRAM livre para `1200 MB` usando `int8_float16` quando a GPU compartilha memoria com o `llama.cpp`, e registra no log o motivo exato caso caia para CPU.
+- Log de analise do Auto-Clip agora indica explicitamente quando a IA (`llamacpp`/`api`/`local`) participa da pontuacao e detalha os scores por fonte (audio, texto, IA).
+
 ## Versao 1.1.2
 - Fixada compatibilidade entre `faster-whisper` e `PyAV` (`av>=11.0.0,<19.0.0` em `requirements.txt` + guard em runtime `_ensure_pyav_open_compat`), corrigindo o `TypeError: open() got an unexpected keyword argument 'metadata_errors'` causado pelo PyAV 19 em builds limpos.
 - Workers empacotados (`--worker`) agora capturam excecoes e registram o traceback no log de forma limpa, evitando o dialogo modal bloqueante do PyInstaller no Windows.

@@ -18,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from config import SUBPROCESS_FLAGS
+from config import BIN_DIR, SUBPROCESS_FLAGS
 
 try:
     import psutil
@@ -106,13 +106,37 @@ def _query_nvidia_gpu() -> dict[str, Any] | None:
         return None
 
 
+_ADDED_DLL_DIRS: set[str] = set()
+
+
+def _ensure_cuda_dll_dirs() -> None:
+    """Registers local CUDA runtime folders (e.g. bin/llama) for CTranslate2 on Windows."""
+    llama_bin = BIN_DIR / "llama"
+    if not llama_bin.is_dir():
+        return
+    path_str = str(llama_bin)
+    if path_str in _ADDED_DLL_DIRS:
+        return
+    _ADDED_DLL_DIRS.add(path_str)
+    current_path = os.environ.get("PATH", "")
+    if path_str.lower() not in current_path.lower():
+        os.environ["PATH"] = f"{path_str}{os.pathsep}{current_path}" if current_path else path_str
+    add_dll_dir = getattr(os, "add_dll_directory", None)
+    if callable(add_dll_dir):
+        try:
+            add_dll_dir(path_str)
+        except OSError:
+            pass
+
+
 def _ctranslate2_supports_cuda_fp16() -> bool:
     """Verifica se o pacote ctranslate2 instalado possui suporte real a FP16/INT8 em CUDA."""
+    _ensure_cuda_dll_dirs()
     try:
         import ctranslate2
 
         supported = ctranslate2.get_supported_compute_types("cuda")
-        return "float16" in supported or "int8" in supported
+        return any(t in supported for t in ("float16", "int8_float16", "int8"))
     except Exception:
         return False
 
@@ -147,10 +171,10 @@ def detect_hardware_profile() -> dict[str, Any]:
         tier = "leve"
         tier_label = "Leve (CPU Prioritária)"
 
-    # Whisper recomendado
-    if tier in ("maximo", "medio") and cuda_ct2_ok and gpu and gpu["vram_free_mb"] >= 2600:
+    # Whisper recomendado: em VRAM compartilhada com llama-server, int8_float16 cabe em ~1.2 GB
+    if tier in ("maximo", "medio") and cuda_ct2_ok and gpu and gpu["vram_free_mb"] >= 1200:
         whisper_device = "cuda"
-        whisper_compute = "float16"
+        whisper_compute = "float16" if gpu["vram_free_mb"] >= 2200 else "int8_float16"
         whisper_model = "large-v3-turbo"
     else:
         whisper_device = "cpu"
@@ -254,6 +278,7 @@ def load_whisper_model_resilient(
     downloading large CTranslate2 model.bin blobs.
     """
     _ensure_pyav_open_compat()
+    _ensure_cuda_dll_dirs()
     from config import load_channels_config
     from faster_whisper import WhisperModel
 
@@ -281,7 +306,7 @@ def load_whisper_model_resilient(
 
     if resolved_device == "cuda":
         tried: set[str] = set()
-        for ctype in (rec_compute if rec_compute != "auto" else "float16", "float16", "int8"):
+        for ctype in (rec_compute if rec_compute != "auto" else "float16", "float16", "int8_float16", "int8"):
             if not ctype or ctype in tried:
                 continue
             tried.add(ctype)
@@ -290,6 +315,17 @@ def load_whisper_model_resilient(
                 return _open_with_retry("cuda", ctype)
             except Exception as err:
                 print(f"[AVISO] Tentativa CUDA ({ctype}) falhou: {err}")
+    elif not device_override and str(padroes.get("whisper_device") or "auto").strip().lower() == "auto":
+        profile = detect_hardware_profile()
+        gpu = profile.get("gpu")
+        if gpu:
+            if not profile.get("cuda_ct2_ok"):
+                print("[INFO] Whisper em CPU: ctranslate2 sem suporte CUDA neste ambiente.")
+            elif int(gpu.get("vram_free_mb") or 0) < 1200:
+                print(
+                    f"[INFO] Whisper em CPU: VRAM livre insuficiente para CUDA "
+                    f"({gpu.get('vram_free_mb')} MB livre; mínimo 1200 MB)."
+                )
 
     print(f"Carregando faster-whisper '{resolved_model}' em CPU (int8)...")
     return _open_with_retry("cpu", "int8")
