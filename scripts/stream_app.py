@@ -67,6 +67,7 @@ from config import (
     build_script_command,
     close_existing_app_windows,
     detect_stream_category,
+    get_live_status,
     ensure_channel_structure,
     focus_existing_app_window,
     format_mmss,
@@ -1252,11 +1253,15 @@ def build_state_payload() -> dict[str, Any]:
                 and (pre_dir / f"{p.stem}.json").exists()
             )
 
-        cat_info = detect_stream_category(url) if url else {"raw": "", "tag": "geral"}
+        # Reconsulta a cada 2 min (em segundo plano) para manter o status ao vivo/offline atualizado.
+        cat_info = detect_stream_category(url, cache_ttl=120.0) if url else {"raw": "", "tag": "geral"}
+        live_info = get_live_status(url) if url else {"live": None, "title": ""}
         canais_out.append(
             {
                 "nome": name,
                 "url": url,
+                "ao_vivo": True if recording else live_info.get("live"),
+                "titulo_live": live_info.get("title", ""),
                 "plataforma": _detect_platform(url),
                 "ativo": bool((entry or {}).get("ativo", False)),
                 "jogo": str((entry or {}).get("jogo") or "auto").strip().lower(),
@@ -1361,6 +1366,9 @@ def build_state_payload() -> dict[str, Any]:
         "canais": canais_out,
         "recording_active_count": RECORDER_MGR.active_count(),
         "job": JOB_MGR.snapshot(),
+        "analyzing": {
+            ch: {"cancelling": ev.is_set()} for ch, ev in list(ANALYZE_CANCEL_EVENTS.items())
+        },
         "logs": get_logs_payload([c["nome"] for c in canais_out], 150),
         "server_info": {
             "port": PORT,
@@ -1476,6 +1484,25 @@ class StreamAppHandler(BaseHTTPRequestHandler):
 
             if path == "/api/state":
                 self._send_json(HTTPStatus.OK, build_state_payload())
+                return
+
+            if path == "/api/channel/avatar":
+                from channel_avatar import get_channel_avatar
+
+                qs = urllib.parse.parse_qs(parsed.query)
+                raw_ch = (qs.get("channel") or [""])[0]
+                entry, _cfg = _find_channel_entry(raw_ch) if raw_ch else (None, {})
+                result = get_channel_avatar(raw_ch, str((entry or {}).get("url") or "")) if entry else None
+                if not result:
+                    self._send_bytes(HTTPStatus.NOT_FOUND, b"", "text/plain")
+                    return
+                body, mime = result
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "private, max-age=3600")
+                self.end_headers()
+                self.wfile.write(body)
                 return
 
             if path == "/api/channel/details":
@@ -3343,6 +3370,16 @@ def main(argv: list[str] | None = None) -> int:
     atexit.register(RECORDER_MGR.stop_all, 6.0)
     AUTO_TRANSCRIBE.start()
     AUTO_CLIP.start()
+
+    def _ffmpeg_stable_check() -> None:
+        try:
+            from env_manager import maybe_upgrade_ffmpeg_to_stable
+
+            maybe_upgrade_ffmpeg_to_stable(on_progress=lambda m: append_log("ENV", m))
+        except Exception as exc:
+            append_log("ENV", f"Aviso ao verificar build do FFmpeg: {exc}")
+
+    threading.Thread(target=_ffmpeg_stable_check, daemon=True, name="ffmpeg-stable-check").start()
 
     if not args.tray_only and (args.open_app or IS_FROZEN):
         threading.Thread(

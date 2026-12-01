@@ -1,5 +1,26 @@
 # Changelog
 
+## Versao 1.2.0
+### Nova interface
+- Sidebar enxuta: logo, versao, servidor compacto, **Gravar todos** (grava so canais ativos) e lista de canais com foto de perfil e status (gravando, ao vivo, offline, inativo, processando). Canais inativos aparecem em cinza.
+- Card de "Atualizacao disponivel" no rodape da sidebar.
+- Gaveta de configuracao do canal (engrenagem no topo) com "Canal ativo", modos de automacao, IA e limpeza da fila.
+- Topo do canal com foto, status e acoes: Gravar/Parar, Transcrever, Gerar cortes, **Preparar p/ Edicao** (antigo "Lote Premiere") e Cancelar tarefa.
+- Pipeline de 5 etapas (Gravacao, Transcricao, Analise IA, Edicao, Cortes) com contagem, progresso e modo Auto/Manual por etapa.
+- Lotes em cards; lotes prontos p/ edicao com grupo **Exportar** (Premiere, DaVinci, CapCut) indicando o que ja foi gerado.
+- Clipes & Analytics: biblioteca agrupando versoes 16:9 e 9:16 com miniatura, player maior, KPIs (audio, fala, chat, visual, IA), momentos com rotulos legiveis ("Pico de audio" em vez de `audio_peak`), filtros e agrupamento de repetidos.
+- Log ao vivo com filtros por origem e nivel, busca, pausar e copiar; ocupa o espaco restante da janela sem rolagem extra em telas FHD.
+
+### Novidades
+- Status de live em tempo real: a sidebar mostra quando o canal esta **ao vivo** (bolinha verde e jogo atual), offline ou gravando.
+- Foto de perfil do canal (Twitch/YouTube/Kick) com cache local.
+- "Cancelar tarefa" agora tambem interrompe a geracao de cortes.
+
+### Correcoes
+- Whisper carrega o modelo do cache local sem consultar o Hugging Face a cada uso (evitava travas de varios minutos e o aviso de `HF_TOKEN`).
+- FFmpeg: o app passa a baixar a build estavel em vez da master, que exigia driver NVIDIA muito recente e jogava os cortes para a CPU. Apos instalar, testa o NVENC e troca automaticamente uma build master ja instalada.
+- Falha do NVENC e registrada uma unica vez, em vez de repetir a cada clipe.
+
 ## Versao 1.1.5
 - Aumentada a altura do console de logs (`height: calc(100vh - 340px)`) para acompanhar a parte inferior da janela sem deixar espaço vazio.
 - Inicializacao automatica da IA Local (`llama.cpp`) antes de rodar analises que precisam de IA caso ela esteja selecionada mas ainda nao carregada.

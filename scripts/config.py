@@ -84,6 +84,11 @@ BIN_DIR: Path = DATA_ROOT / "bin"
 MODELS_DIR: Path = DATA_ROOT / "models"
 CANAIS_CONFIG_FILE: Path = DATA_ROOT / "canais.json"
 
+# Modelos públicos (faster-whisper) não exigem HF_TOKEN: silencia o aviso
+# "You are sending unauthenticated requests to the HF Hub" e a telemetria.
+os.environ.setdefault("HF_HUB_VERBOSITY", "error")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
 if IS_FROZEN:
     _hf_cache = MODELS_DIR / "huggingface"
     _hf_cache.mkdir(parents=True, exist_ok=True)
@@ -615,6 +620,8 @@ _CATEGORY_LOCK = threading.Lock()
 def _query_streamlink_category(clean_url: str) -> None:
     raw_cat = ""
     tag = "geral"
+    title = ""
+    live: bool | None = None  # None = não foi possível verificar (rede/timeout)
     cmd = build_module_command("streamlink", "--json", clean_url)
     try:
         res = subprocess.run(
@@ -623,14 +630,27 @@ def _query_streamlink_category(clean_url: str) -> None:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=8,
+            timeout=12,
             creationflags=SUBPROCESS_FLAGS,
         )
-        if res.returncode == 0 and res.stdout:
-            data = json.loads(res.stdout)
-            raw_cat = str(data.get("metadata", {}).get("category") or "").strip()
+        data: dict[str, Any] = {}
+        if res.stdout:
+            try:
+                parsed = json.loads(res.stdout)
+                data = parsed if isinstance(parsed, dict) else {}
+            except ValueError:
+                data = {}
+        if res.returncode == 0 and data.get("streams"):
+            live = True
+            meta = data.get("metadata") or {}
+            raw_cat = str(meta.get("category") or "").strip()
+            title = str(meta.get("title") or "").strip()
+        elif "error" in data:
+            err = str(data.get("error") or "").lower()
+            # "No playable streams found" = canal offline; outros erros = status desconhecido
+            live = False if ("no playable streams" in err or "offline" in err or "not live" in err) else None
     except Exception:
-        pass
+        live = None
 
     if raw_cat:
         lower = raw_cat.lower()
@@ -650,12 +670,31 @@ def _query_streamlink_category(clean_url: str) -> None:
                 tag = "geral"
 
     with _CATEGORY_LOCK:
+        prev = STREAM_CATEGORY_CACHE.get(clean_url) or {}
         STREAM_CATEGORY_CACHE[clean_url] = {
-            "raw": raw_cat,
-            "tag": tag,
+            "raw": raw_cat or (str(prev.get("raw", "")) if live is None else ""),
+            "tag": tag if (raw_cat or live is not None) else str(prev.get("tag", "geral")),
+            "title": title,
+            # Falha temporária (rede) mantém o último status conhecido em vez de virar "offline".
+            "live": live if live is not None else prev.get("live"),
             "timestamp": time.time(),
         }
         _PENDING_CATEGORY_CHECKS.discard(clean_url)
+
+
+def get_live_status(url: str) -> dict[str, Any]:
+    """Último status conhecido da live (da mesma consulta usada para o jogo).
+
+    Retorna {'live': True/False/None, 'title': str, 'checked_at': float}. None = ainda não verificado.
+    """
+    clean_url = (url or "").strip()
+    with _CATEGORY_LOCK:
+        cached = STREAM_CATEGORY_CACHE.get(clean_url) or {}
+    return {
+        "live": cached.get("live"),
+        "title": str(cached.get("title") or ""),
+        "checked_at": float(cached.get("timestamp") or 0),
+    }
 
 
 def detect_stream_category(url: str, cache_ttl: float = 300.0, block: bool = False) -> dict[str, str]:

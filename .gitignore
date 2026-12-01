@@ -89,3 +89,11 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 ehthumbs.db
+
+# ==============================================================================
+# PROTÓTIPOS DE INTERFACE E ARQUIVOS DO CLAUDE CODE — nunca commitar
+# ==============================================================================
+mockups/
+.claude/
+CLAUDE.md
+CLAUDE.local.md

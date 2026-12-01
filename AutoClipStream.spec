@@ -26,6 +26,7 @@ hiddenimports = [
     "hardware_profile",
     "llama_manager",
     "chat_capture",
+    "channel_avatar",
     "premiere_xml",
     "timeline_exporters",
     "auto_clip",

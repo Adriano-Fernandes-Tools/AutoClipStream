@@ -287,11 +287,23 @@ def load_whisper_model_resilient(
     resolved_model = rec_model if (not model_name or model_name == "auto") else model_name
     resolved_device = (device_override or rec_device or "cpu").lower()
 
+    def _open_local_first(target_device: str, ctype: str):
+        # Modelo já em cache: carrega sem tocar a rede (evita consulta ao HF Hub,
+        # o aviso de "unauthenticated requests" e travas quando offline/rate-limited).
+        try:
+            return WhisperModel(
+                resolved_model, device=target_device, compute_type=ctype, local_files_only=True
+            )
+        except FileNotFoundError:
+            # Não está em cache (LocalEntryNotFoundError etc.): baixa do Hub.
+            print(f"Baixando modelo Whisper '{resolved_model}' do Hugging Face (primeira vez)...")
+            return WhisperModel(resolved_model, device=target_device, compute_type=ctype)
+
     def _open_with_retry(target_device: str, ctype: str):
         last_err: Exception | None = None
         for attempt in range(3):
             try:
-                return WhisperModel(resolved_model, device=target_device, compute_type=ctype)
+                return _open_local_first(target_device, ctype)
             except RuntimeError as exc:
                 last_err = exc
                 msg = str(exc).lower()

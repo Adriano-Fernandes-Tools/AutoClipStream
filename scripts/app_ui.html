@@ -8,13 +8,18 @@
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
 <style>
 :root {
-  --bg-app: #0f1117;
-  --bg-side: #0d0f15;
-  --bg-surface: #151822;
-  --bg-surface-hover: #1a1e2b;
-  --bg-input: #0b0d13;
-  --hairline: rgba(255, 255, 255, 0.07);
-  --hairline-strong: rgba(255, 255, 255, 0.13);
+  --bg-app: #0e1016;
+  --bg-side: #0b0d12;
+  --bg-surface: #14171f;
+  --bg-surface-hover: #1b1f2a;
+  --bg-elevated: #1f2430;
+  --bg-input: #0a0c11;
+  --bg-card: #14171f;
+  --hairline: rgba(255, 255, 255, 0.06);
+  --hairline-strong: rgba(255, 255, 255, 0.11);
+  --accent-2: #9b85ff;
+  --blue: #38bdf8;
+  --blue-bg: rgba(56, 189, 248, 0.12);
   --accent: #7c5cff;
   --accent-bg: rgba(124, 92, 255, 0.14);
   --accent-border: rgba(124, 92, 255, 0.42);
@@ -1159,6 +1164,285 @@ details.resumo-box pre {
   font-family: inherit;
   font-size: 12.5px;
 }
+
+/* ===================== UI v2 ===================== */
+.layout { grid-template-columns: 240px 1fr; }
+.sidebar { padding: 14px 10px 10px; gap: 12px; }
+.brand { padding: 0 6px; }
+.brand-mark { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--hairline-strong); box-shadow: 0 0 0 3px rgba(124,92,255,.08); }
+.brand-mark img { width: 100%; height: 100%; border-radius: 0; }
+.brand-name { font-size: 14px; font-weight: 700; display: block; }
+.brand-ver { font-size: 11px; color: var(--text-dim); }
+
+.server-pill { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--hairline); border-radius: 8px; font-size: 11px; color: var(--text-muted); margin: 0 2px; }
+.server-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--green-bg); flex-shrink: 0; }
+.server-pill a { font-family: var(--font-mono); color: var(--text); text-decoration: none; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.server-pill button { background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 13px; padding: 0 2px; }
+.server-pill button:hover { color: var(--text); }
+.quick-actions { padding: 0 2px; }
+
+.side-label-row { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 4px; }
+.side-label-row .side-label { padding: 0; }
+.side-add { background: none; border: none; color: var(--text-dim); font-size: 17px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.side-add:hover { color: var(--accent-2); }
+.channel-list { max-height: none; flex: 1; gap: 2px; }
+.side-section.grow { flex: 1; min-height: 0; overflow-y: auto; }
+
+.ch-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border-radius: 8px; border: none; background: transparent; color: var(--text); font-family: inherit; text-align: left; cursor: pointer; position: relative; }
+.ch-item:hover { background: var(--bg-surface); }
+.ch-item.active { background: var(--bg-surface-hover); }
+.ch-item.active::before { content: ""; position: absolute; left: -10px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
+.ch-avatar { width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0; position: relative; display: grid; place-items: center; font-weight: 700; font-size: 13px; color: #fff; isolation: isolate; }
+.ch-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+.ch-avatar .st { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--bg-side); background: var(--text-dim); }
+.ch-avatar .st.rec { background: var(--red); animation: recPulse 1.6s infinite; }
+.ch-avatar .st.work { background: var(--amber); }
+.ch-avatar .st.err { background: var(--red); }
+.ch-avatar .st.idle { background: #4b5566; }
+.ch-avatar .st.live { background: var(--green); box-shadow: 0 0 0 0 rgba(34,197,94,.5); animation: livePulse 2.2s infinite; }
+@keyframes livePulse { 0%,100% { box-shadow: 0 0 0 0 rgba(34,197,94,.5); } 50% { box-shadow: 0 0 0 4px rgba(34,197,94,0); } }
+.ch-info small.live { color: #86efac; }
+@keyframes recPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,.55); } 50% { box-shadow: 0 0 0 4px rgba(239,68,68,0); } }
+.ch-info { min-width: 0; flex: 1; }
+.ch-info b { display: block; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-info small { display: block; font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-info small.rec { color: #fca5a5; }
+.ch-info small.work { color: #fcd34d; }
+.ch-info small.err { color: #fca5a5; }
+.ch-count { font-size: 10.5px; font-weight: 700; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent-bg); color: var(--accent-2); display: grid; place-items: center; }
+.ch-item.inactive .ch-avatar { filter: grayscale(1) brightness(.5); }
+.ch-item.inactive .ch-info b { color: var(--text-dim); }
+.ch-item.inactive .ch-info small { color: #475263; }
+.ch-item.inactive:hover .ch-avatar { filter: grayscale(.6) brightness(.75); }
+
+.side-footer { gap: 2px; padding-top: 8px; }
+.side-link { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 7px; border: none; background: transparent; color: var(--text-muted); font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer; text-align: left; }
+.side-link:hover { background: var(--bg-surface); color: var(--text); }
+.side-link.danger { color: #fca5a5; }
+.side-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 10px 0; font-size: 10.5px; color: var(--text-dim); }
+.side-meta a { color: var(--text-dim); text-decoration: none; font-family: var(--font-mono); }
+.side-meta a:hover { color: var(--accent-2); }
+
+.update-card { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; margin-bottom: 6px; border-radius: 8px; background: linear-gradient(135deg, rgba(124,92,255,.22), rgba(192,132,252,.10)); border: 1px solid var(--accent-border); color: var(--text); font-family: inherit; text-align: left; cursor: pointer; }
+.update-card:hover { background: linear-gradient(135deg, rgba(124,92,255,.32), rgba(192,132,252,.16)); }
+.update-card .up-ico { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; flex-shrink: 0; animation: upBob 2s ease-in-out infinite; }
+@keyframes upBob { 50% { transform: translateY(-2px); } }
+.update-card b { display: block; font-size: 12px; }
+.update-card small { font-size: 10.5px; color: var(--text-muted); }
+
+/* Main */
+.main { padding: 0; gap: 0; }
+.main > .job-banner { margin: 14px 28px 0; }
+#mainContent { display: flex; flex-direction: column; min-height: 0; }
+.ch-header { display: flex; align-items: center; gap: 14px; padding: 18px 28px 14px; border-bottom: 1px solid var(--hairline); flex-wrap: wrap; }
+.ch-header .ch-avatar { width: 44px; height: 44px; font-size: 17px; }
+.ch-header .ch-avatar .st { display: none; }
+.ch-title { min-width: 0; flex: 1; }
+.ch-title h1 { font-size: 19px; font-weight: 700; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; letter-spacing: -.2px; }
+.ch-title .meta { color: var(--text-dim); font-size: 12px; margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; }
+.ch-title .meta a { color: var(--text-muted); text-decoration: none; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill { font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; background: var(--bg-elevated); color: var(--text-muted); }
+.pill.rec { background: var(--red-bg); color: #fca5a5; }
+.pill.ok { background: var(--green-bg); color: #86efac; }
+.pill.warn { background: var(--amber-bg); color: #fcd34d; }
+.pill.off { background: rgba(148,163,184,.1); color: var(--text-dim); }
+.btn-group { display: flex; border: 1px solid var(--hairline-strong); border-radius: 7px; overflow: hidden; }
+.btn-group .btn { border: none; border-radius: 0; border-right: 1px solid var(--hairline-strong); height: 30px; color: var(--text-muted); }
+.btn-group .btn:last-child { border-right: none; }
+.btn-group .btn:hover:not(:disabled) { color: var(--text); border-color: var(--hairline-strong); }
+.icon-btn { width: 30px; height: 30px; border-radius: 7px; border: 1px solid var(--hairline-strong); background: var(--bg-surface); color: var(--text-muted); display: inline-grid; place-items: center; cursor: pointer; font-size: 14px; flex-shrink: 0; }
+.icon-btn:hover { color: var(--text); background: var(--bg-surface-hover); }
+.ch-body { padding: 18px 28px 40px; display: flex; flex-direction: column; gap: 16px; }
+
+.pipeline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: 10px; overflow: hidden; }
+@media (max-width: 1050px) { .pipeline { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.stage { padding: 13px 15px 12px; position: relative; border-right: 1px solid var(--hairline); min-width: 0; }
+.stage:last-child { border-right: none; }
+.stage:not(:last-child)::after { content: ""; position: absolute; right: -6px; top: 22px; width: 10px; height: 10px; background: var(--bg-surface); border-top: 1px solid var(--hairline); border-right: 1px solid var(--hairline); transform: rotate(45deg); z-index: 1; }
+.stage-top { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.stage-ico { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 11px; flex-shrink: 0; }
+.stage-open { margin-left: auto; background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 12px; opacity: 0; transition: opacity .12s; padding: 0; }
+.stage:hover .stage-open { opacity: 1; }
+.stage-count { font-size: 25px; font-weight: 700; margin: 7px 0 1px; font-variant-numeric: tabular-nums; }
+.stage-count.click { cursor: pointer; }
+.stage-sub { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 16px; }
+.stage-sub a { color: var(--accent-2); cursor: pointer; text-decoration: none; }
+.stage-bar { height: 3px; border-radius: 2px; background: var(--bg-elevated); margin-top: 8px; overflow: hidden; }
+.stage-bar i { display: block; height: 100%; border-radius: 2px; transition: width .4s; }
+.seg { display: flex; margin-top: 10px; background: var(--bg-input); border: 1px solid var(--hairline); border-radius: 6px; padding: 2px; }
+.seg button { flex: 1; font-family: inherit; font-size: 10.5px; font-weight: 600; padding: 4px 4px; border-radius: 4px; color: var(--text-dim); background: none; border: none; cursor: pointer; white-space: nowrap; }
+.seg button:hover:not(.on) { color: var(--text-muted); }
+.seg button.on { background: var(--bg-elevated); color: var(--text); }
+.seg button.on.auto { background: var(--accent-bg); color: var(--accent-2); }
+
+.chip-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: -4px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--hairline-strong); background: var(--bg-surface); font-size: 11.5px; color: var(--text-muted); max-width: 100%; }
+.chip b { color: var(--text); font-weight: 600; }
+.chip .d { width: 7px; height: 7px; border-radius: 50%; }
+.chip select { background: transparent; border: none; outline: none; color: var(--text); font-weight: 600; font-size: 11.5px; font-family: inherit; max-width: 300px; cursor: pointer; }
+.chip select option { background: var(--bg-surface); }
+button.chip { cursor: pointer; font-family: inherit; }
+button.chip:hover { border-color: var(--accent-border); }
+
+.tabs-bar { gap: 2px; padding-bottom: 0; }
+.tab-btn { border: none; border-radius: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 9px 14px; font-weight: 600; color: var(--text-dim); display: inline-flex; align-items: center; gap: 7px; }
+.tab-btn:hover { background: transparent; color: var(--text-muted); }
+.tab-btn.active { background: transparent; border-color: transparent; border-bottom-color: var(--accent); color: var(--text); }
+.tab-n { font-size: 10.5px; background: var(--bg-elevated); color: var(--text-muted); padding: 1px 6px; border-radius: 999px; font-weight: 600; }
+.tab-n.warn { background: var(--amber-bg); color: var(--amber); }
+.tab-n.err { background: var(--red-bg); color: #fca5a5; }
+
+.section-card { padding: 0; gap: 0; overflow: hidden; }
+.section-card > .section-head { padding: 12px 16px; border-bottom: 1px solid var(--hairline); justify-content: flex-start; flex-wrap: wrap; }
+.section-card > .section-head .section-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.section-card > .section-body { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.section-card > .section-sub, .section-card > .empty-line { padding: 18px 16px; text-align: center; color: var(--text-dim); font-size: 12px; }
+
+.fila-list { display: flex; flex-direction: column; gap: 0; }
+.fila-item { border: none; border-radius: 0; background: transparent; border-bottom: 1px solid var(--hairline); padding: 9px 16px; font-size: 12px; }
+.fila-item:last-child { border-bottom: none; }
+.fila-item:hover { background: rgba(255,255,255,.015); }
+
+.fila-item .badge-green { color: #86efac; font-family: var(--font-sans); }
+.fila-item .badge-dim { color: var(--text-dim); font-family: var(--font-sans); }
+.lote-card { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--hairline); flex-wrap: wrap; }
+.lote-card:last-child { border-bottom: none; }
+.lote-card:hover { background: rgba(255,255,255,.015); }
+.lote-ico { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-size: 15px; font-weight: 700; flex-shrink: 0; }
+.lote-card .lote-info { flex: 1; min-width: 200px; }
+.lote-card .lote-meta { color: var(--text-dim); gap: 6px; }
+.lote-card .lote-actions { flex-shrink: 0; gap: 6px; }
+.lote-file { font-family: var(--font-mono); color: var(--text-muted); }
+.lote-wrap details.resumo-box { margin: 0 16px 12px 62px; }
+.export-group { display: flex; align-items: center; border: 1px solid var(--hairline-strong); border-radius: 7px; overflow: hidden; height: 28px; }
+.export-group > span { font-size: 11px; color: var(--text-dim); padding: 0 8px; font-weight: 600; }
+.export-group button { height: 100%; min-width: 32px; padding: 0 7px; font-size: 11px; font-weight: 800; border: none; border-left: 1px solid var(--hairline-strong); background: var(--bg-surface); cursor: pointer; font-family: inherit; position: relative; }
+.export-group button:hover { background: var(--bg-elevated); }
+.export-group button.done::after { content: "✓"; position: absolute; top: 1px; right: 2px; font-size: 8px; color: #86efac; }
+.export-group .x-pr { color: #9999ff; } .export-group .x-da { color: #f5a25d; } .export-group .x-cc { color: #e2e8f0; }
+
+/* Clipes */
+.clips-v2 { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(280px, 1fr); gap: 12px; }
+@media (max-width: 1000px) { .clips-v2 { grid-template-columns: 1fr; } }
+.player-card { background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+.player-stage { background: #000; display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; }
+.player-stage.vert { aspect-ratio: auto; height: 420px; }
+.player-stage video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; outline: none; }
+.player-info { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.player-info h3 { font-size: 14.5px; font-weight: 650; }
+.player-meta { color: var(--text-dim); font-size: 11.5px; margin-top: 3px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.player-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.player-row .right { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.var-btn { height: 26px; padding: 0 10px; border-radius: 6px; font-size: 11px; font-weight: 600; border: 1px solid var(--hairline-strong); color: var(--text-muted); background: transparent; cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; gap: 5px; }
+.var-btn.on { background: var(--accent-bg); border-color: var(--accent-border); color: var(--accent-2); }
+.var-btn.missing { opacity: .45; border-style: dashed; cursor: default; }
+.lib-card { background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: 10px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.lib-list { overflow-y: auto; max-height: 470px; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.lib-item { display: flex; gap: 10px; padding: 7px; border-radius: 8px; cursor: pointer; align-items: center; border: none; background: transparent; color: inherit; font-family: inherit; text-align: left; width: 100%; }
+.lib-item:hover { background: var(--bg-surface-hover); }
+.lib-item.on { background: var(--bg-elevated); box-shadow: inset 2px 0 0 var(--accent); }
+.lib-thumb { width: 96px; aspect-ratio: 16 / 9; border-radius: 5px; flex-shrink: 0; position: relative; overflow: hidden; background: linear-gradient(135deg, #1d2430, #0b0e13); }
+.lib-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.lib-thumb .n { position: absolute; left: 4px; top: 3px; font-size: 10px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+.lib-thumb .t { position: absolute; right: 4px; bottom: 3px; font-size: 10px; background: rgba(0,0,0,.72); padding: 0 4px; border-radius: 3px; font-family: var(--font-mono); color: #fff; }
+.lib-info { min-width: 0; flex: 1; }
+.lib-info b { font-size: 12.5px; font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-tags { display: flex; gap: 5px; align-items: center; margin-top: 4px; flex-wrap: wrap; font-size: 11px; color: var(--text-dim); }
+.mini { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--bg-elevated); color: var(--text-muted); }
+.mini.v { background: var(--accent-bg); color: var(--accent-2); }
+.mini.s { background: var(--green-bg); color: #86efac; }
+.seg-inline { display: flex; background: var(--bg-input); border: 1px solid var(--hairline); border-radius: 6px; padding: 2px; }
+.seg-inline button { font-family: inherit; font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 4px; color: var(--text-dim); background: none; border: none; cursor: pointer; white-space: nowrap; }
+.seg-inline button.on { background: var(--bg-elevated); color: var(--text); }
+
+.kpis-v2 { display: grid; grid-template-columns: 1.6fr repeat(5, minmax(0, 1fr)); gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--hairline); }
+@media (max-width: 1000px) { .kpis-v2 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.kpi-v2 { background: var(--bg-surface-hover); border: 1px solid var(--hairline); border-radius: 8px; padding: 9px 11px; min-width: 0; }
+.kpi-v2 small { color: var(--text-muted); font-size: 11px; display: block; white-space: nowrap; }
+.kpi-v2 b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.kpi-v2 .bar { height: 3px; background: var(--bg-elevated); border-radius: 2px; margin-top: 5px; overflow: hidden; }
+.kpi-v2 .bar i { display: block; height: 100%; }
+.kpi-v2.main { display: flex; align-items: center; gap: 12px; }
+.kpi-v2.main b { font-size: 13px; display: block; }
+.kpi-v2.main small { color: var(--text-dim); }
+.score-ring { --p: 0; width: 46px; height: 46px; border-radius: 50%; background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--bg-elevated) 0); display: grid; place-items: center; flex-shrink: 0; }
+.score-ring span { width: 36px; height: 36px; border-radius: 50%; background: var(--bg-surface-hover); display: grid; place-items: center; font-weight: 800; font-size: 14px; }
+.analytics-chart-v2 { padding: 12px 16px 8px; border-bottom: 1px solid var(--hairline); position: relative; }
+.analytics-chart-v2 .chart-legend { margin-top: 8px; }
+.mom-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; flex-wrap: wrap; }
+.mom-head h4 { font-size: 12.5px; font-weight: 650; }
+.mom-head label { margin-left: auto; font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.mom-head input { accent-color: var(--accent); }
+.mom-list { max-height: 340px; overflow-y: auto; padding: 0 8px 8px; }
+.mom-row { display: grid; grid-template-columns: 52px 150px minmax(0, 1fr) 72px; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 7px; }
+.mom-row.click { cursor: pointer; }
+.mom-row:hover { background: var(--bg-surface-hover); }
+.mom-row.clipped { background: rgba(251,146,60,.07); box-shadow: inset 2px 0 0 #fb923c; }
+.mom-row .tm { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted); }
+.mom-type { font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; justify-self: start; }
+.mom-row .ds { font-size: 12px; color: #cdd5e0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mom-row .rep { font-size: 10.5px; color: var(--text-dim); margin-left: 6px; }
+.mom-row .cl { font-size: 10.5px; font-weight: 700; color: #fb923c; margin-right: 6px; }
+.mom-score { display: flex; align-items: center; gap: 6px; justify-content: flex-end; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mom-score i { width: 28px; height: 4px; border-radius: 2px; background: var(--bg-elevated); position: relative; overflow: hidden; }
+.mom-score i b { position: absolute; inset: 0 auto 0 0; border-radius: 2px; }
+
+/* Log */
+.log-wrap { background: var(--bg-input); border: 1px solid var(--hairline); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+.log-toolbar { display: flex; align-items: center; gap: 7px; padding: 9px 12px; background: var(--bg-surface); border-bottom: 1px solid var(--hairline); flex-wrap: wrap; }
+.fchip { height: 24px; padding: 0 9px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--hairline-strong); color: var(--text-muted); background: transparent; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-family: inherit; }
+.fchip .d { width: 6px; height: 6px; border-radius: 50%; }
+.fchip.on { background: var(--bg-elevated); color: var(--text); }
+.fchip:not(.on) { opacity: .5; }
+.log-sep { width: 1px; height: 18px; background: var(--hairline-strong); margin: 0 3px; }
+.log-search { margin-left: auto; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--hairline-strong); background: var(--bg-input); width: 200px; color: var(--text-dim); }
+.log-search input { background: none; border: none; outline: none; font-size: 11.5px; width: 100%; color: var(--text); font-family: inherit; }
+.log-console { border: none; border-radius: 0; padding: 6px 0; height: 420px; max-height: none; min-height: 0; background: transparent; }
+/* Na aba de log, o console ocupa o espaço restante da janela (sem rolagem da página em FHD). */
+.main { display: flex; flex-direction: column; }
+#mainContent.fill { flex: 1; min-height: 520px; }
+#mainContent.fill .ch-body { flex: 1; min-height: 0; padding-bottom: 18px; }
+#mainContent.fill #tab-logs.active { flex: 1; min-height: 0; }
+#mainContent.fill .log-wrap { flex: 1; min-height: 260px; }
+#mainContent.fill .log-console { flex: 1; height: auto; min-height: 160px; }
+.log-line { display: grid; grid-template-columns: 62px 112px minmax(0, 1fr); gap: 10px; padding: 2px 14px; border-left: 2px solid transparent; }
+.log-line:hover { background: rgba(255,255,255,.025); }
+.log-line.warn { border-left-color: var(--amber); background: rgba(245,158,11,.05); }
+.log-line.warn .log-txt { color: #fcd38a; }
+.log-line.err { border-left-color: var(--red); background: rgba(239,68,68,.06); }
+.log-line.err .log-txt { color: #fca5a5; }
+.log-line.ok .log-txt { color: #86efac; }
+.log-line.group { margin-top: 6px; }
+.log-src { font-size: 10.5px; letter-spacing: .03em; padding-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-foot { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-top: 1px solid var(--hairline); background: var(--bg-surface); font-size: 11px; color: var(--text-dim); flex-wrap: wrap; }
+.log-foot .live { display: flex; align-items: center; gap: 6px; color: #86efac; }
+.log-foot .live.paused { color: var(--amber); }
+.log-foot .live i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.log-foot .right { margin-left: auto; display: flex; gap: 4px; }
+.log-foot .btn { height: 22px; font-size: 11px; padding: 0 8px; }
+
+/* Drawer de configuração do canal */
+.drawer-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: opacity .18s; z-index: 40; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 390px; max-width: 100vw; background: var(--bg-surface); border-left: 1px solid var(--hairline-strong); transform: translateX(100%); transition: transform .22s ease; z-index: 41; display: flex; flex-direction: column; }
+body.drawer-open .drawer-backdrop { opacity: 1; pointer-events: auto; }
+body.drawer-open .drawer { transform: none; }
+.drawer-head { padding: 16px 20px; border-bottom: 1px solid var(--hairline); display: flex; align-items: center; gap: 10px; }
+.drawer-head h2 { font-size: 15px; font-weight: 650; }
+.drawer-head .x { margin-left: auto; background: none; border: none; color: var(--text-dim); font-size: 20px; cursor: pointer; line-height: 1; }
+.drawer-head .x:hover { color: var(--text); }
+.drawer-body { padding: 14px 20px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 10px; }
+.drawer-body > * { flex-shrink: 0; }
+.drawer-section { font-size: 10.5px; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .07em; margin: 8px 0 -2px; }
+.toggle-card { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--hairline-strong); border-radius: 9px; cursor: pointer; }
+.toggle-card.accent { border-color: var(--accent-border); background: var(--accent-bg); }
+.toggle-card div { flex: 1; min-width: 0; }
+.toggle-card b { font-size: 12.5px; display: block; }
+.toggle-card small { color: var(--text-dim); font-size: 11px; line-height: 1.35; display: block; margin-top: 2px; }
+.sw { width: 34px; height: 19px; border-radius: 999px; background: var(--bg-elevated); position: relative; flex-shrink: 0; transition: background .15s; }
+.sw::after { content: ""; position: absolute; width: 15px; height: 15px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: left .15s; }
+.sw.on { background: var(--accent); }
+.sw.on::after { left: 17px; }
+.drawer .mode-box { background: var(--bg-input); }
 </style>
 </head>
 <body>
@@ -1167,45 +1451,62 @@ details.resumo-box pre {
     <div class="brand">
       <div class="brand-left">
         <div class="brand-mark"><img src="/assets/logo_64.png" alt="AutoClipStream"></div>
-        <span class="brand-name">Stream-clipping</span>
+        <div><span class="brand-name">AutoClipStream</span><span id="sideVersionLabel" class="brand-ver">v1.0.0</span></div>
       </div>
       <span id="recBadge" class="rec-badge">IDLE</span>
     </div>
 
-    <div class="server-badge">
-      <div class="server-badge-top">
-        <span style="display:flex;align-items:center;gap:5px;">
-          <span class="pulse-dot" style="width:6px;height:6px;background:#22c55e;"></span>
-          Servidor Aberto
-        </span>
-        <span style="font-size:9.5px;color:var(--text-dim);">porta 8795</span>
-      </div>
-      <a id="serverBadgeUrl" href="http://127.0.0.1:8795" target="_blank" class="server-badge-url" title="Acesse pelo seu navegador">http://127.0.0.1:8795</a>
-      <div class="server-badge-actions">
-        <button class="server-badge-btn" onclick="copyServerUrl()">Copiar link</button>
-        <button class="server-badge-btn" onclick="openServerInBrowser()">No navegador</button>
-      </div>
+    <div class="server-pill" title="Servidor local ativo — acesse também pelo navegador">
+      <span class="dot"></span>
+      <a id="serverBadgeUrl" href="http://127.0.0.1:8795" target="_blank">http://127.0.0.1:8795</a>
+      <button onclick="copyServerUrl()" title="Copiar link">&#10697;</button>
+      <button onclick="openServerInBrowser()" title="Abrir no navegador">&#8599;</button>
     </div>
 
     <div class="quick-actions">
-      <button id="btnStartAll" class="btn btn-green btn-sm" title="Inicia todos os canais ativos em canais.json">&#9654; Gravar ativos</button>
+      <button id="btnStartAll" class="btn btn-green btn-sm" title="Grava todos os canais ativos (canais inativos, em cinza, ficam de fora)">&#9654; Gravar todos</button>
       <button id="btnStopAll" class="btn btn-red btn-sm" title="Para todos os gravadores com segurança">&#9632; Parar todos</button>
-      <button id="btnNewChannel" class="btn btn-primary btn-sm btn-wide">+ Novo canal</button>
     </div>
 
-    <!-- Lista de Canais no topo da barra para acesso imediato e visibilidade permanente -->
-    <div class="side-section">
-      <div class="side-label">Canais</div>
+    <div class="side-section grow">
+      <div class="side-label-row">
+        <span class="side-label">Canais</span>
+        <button id="btnNewChannel" class="side-add" title="Novo canal">+</button>
+      </div>
       <div id="channelList" class="channel-list"></div>
     </div>
 
-    <!-- Banner de contexto de canal para as configurações laterais -->
-    <div id="sideChannelBanner" style="display:flex;align-items:center;justify-content:space-between;padding:5px 8px;margin-bottom:8px;background:rgba(255,255,255,0.03);border:1px solid var(--hairline);border-radius:6px;font-size:11px;">
-      <span style="font-weight:600;display:flex;align-items:center;gap:4px;color:var(--text);">
-        <span>⚙️</span> <span id="sideChannelLabel">Config. Canal:</span>
-      </span>
-      <span id="sideChannelBadge" class="badge badge-purple" style="font-size:9.5px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Padrão</span>
+    <div class="side-footer">
+      <button id="btnSideUpdateBadge" class="update-card" style="display:none;" onclick="openGlobalSettingsModal()" title="Nova versão encontrada no GitHub">
+        <span class="up-ico">&#8593;</span>
+        <span><b>Atualização disponível</b><small id="sideUpdateText">Clique para instalar</small></span>
+      </button>
+      <button id="btnOpenGlobalSettings" class="side-link" onclick="openGlobalSettingsModal()">&#9881;&nbsp; Configurações globais</button>
+      <button id="btnOpenProject" class="side-link">&#128194;&nbsp; Abrir pasta do app</button>
+      <button id="btnOpenExitModal" class="side-link danger">&#9211;&nbsp; Fechar aplicação</button>
+      <div class="side-meta">
+        <a id="sideFooterUrl" href="http://127.0.0.1:8795" target="_blank">127.0.0.1:8795</a>
+        <span id="sideAiStatus"></span>
+      </div>
     </div>
+  </aside>
+
+  <!-- Gaveta de configuração do canal (abre pelo ⚙ no topo do canal) -->
+  <div class="drawer-backdrop" onclick="closeChannelDrawer()"></div>
+  <aside id="channelDrawer" class="drawer" aria-label="Configurar canal">
+    <div class="drawer-head">
+      <h2><span id="sideChannelLabel">Configurar canal</span> · <span id="sideChannelBadge">—</span></h2>
+      <button class="x" onclick="closeChannelDrawer()" title="Fechar">&times;</button>
+    </div>
+    <div class="drawer-body">
+      <div id="drawerActiveToggle" class="toggle-card accent" onclick="toggleActiveFromDrawer()">
+        <div><b>Canal ativo</b><small>Entra no “Gravar todos”. Canais inativos aparecem em cinza na lista.</small></div>
+        <span id="drawerActiveSwitch" class="sw"></span>
+      </div>
+      <button class="btn btn-sm" onclick="if (state.selectedChannel) openChannelModal(state.selectedChannel)">&#9998; Editar URL, bloco, qualidade e cookies</button>
+
+      <div class="drawer-section">Automação</div>
+      <div class="mode-hint" style="margin-top:-4px;">Os modos também podem ser trocados direto no pipeline da tela do canal.</div>
 
     <div class="mode-box">
       <label class="side-label" style="padding:0;" for="modoTranscricaoSelect">Transcrição (Whisper)</label>
@@ -1218,16 +1519,16 @@ details.resumo-box pre {
     </div>
 
     <div class="mode-box">
-      <label class="side-label" style="padding:0;" for="modoLoteSelect">Preparação de Lote (Premiere)</label>
+      <label class="side-label" style="padding:0;" for="modoLoteSelect">Preparar p/ Edição</label>
       <select id="modoLoteSelect">
-        <option value="automatico">Automático (Prepara lote ao fechar)</option>
-        <option value="manual">Manual (Prepara lote sob demanda)</option>
+        <option value="automatico">Automático (prepara ao fechar o bloco)</option>
+        <option value="manual">Manual (ao clicar em Preparar p/ Edição)</option>
       </select>
-      <div id="modoLoteHint" class="mode-hint">Prepara lote para edição apenas quando acionado</div>
+      <div id="modoLoteHint" class="mode-hint">Prepara para edição apenas quando acionado</div>
     </div>
 
     <div class="mode-box">
-      <label class="side-label" style="padding:0;" for="modoXmlSelect">Geração de XML (Premiere)</label>
+      <label class="side-label" style="padding:0;" for="modoXmlSelect">Timeline com IA (XML / EDL / CapCut)</label>
       <select id="modoXmlSelect">
         <option value="automatico">Automático (Gera XML com IA ao fechar lote)</option>
         <option value="manual">Manual (Sob demanda)</option>
@@ -1244,6 +1545,7 @@ details.resumo-box pre {
       <div id="modoCorteHint" class="mode-hint">Analisa e extrai clipes MP4 automaticamente</div>
     </div>
 
+    <div class="drawer-section">Inteligência artificial</div>
     <div class="mode-box">
       <label class="side-label" style="padding:0;" for="aiBackendSelect">Auxílio de IA</label>
       <select id="aiBackendSelect">
@@ -1296,6 +1598,7 @@ details.resumo-box pre {
     </div>
 
     <!-- Limpar fila pós-clip individual do canal -->
+    <div class="drawer-section">Armazenamento</div>
     <div class="mode-box">
       <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-size:11px;color:var(--text);" for="sideDeleteBlockAfterClip">
         <span>Limpar fila pós-clip</span>
@@ -1303,18 +1606,6 @@ details.resumo-box pre {
       </label>
       <div class="mode-hint" style="margin-top:2px;">Exclui bloco bruto de 02_para_processar após cortar MP4s deste canal</div>
     </div>
-
-    <div class="side-footer">
-      <button id="btnOpenProject" class="btn btn-sm">&#128194; Abrir pasta do app</button>
-      <button id="btnOpenGlobalSettings" class="btn btn-sm" style="margin-top:4px;" onclick="openGlobalSettingsModal()">⚙ Configurações Globais</button>
-      <button id="btnOpenExitModal" class="btn btn-red btn-sm" style="margin-top:4px;">✖ Fechar Aplicação</button>
-      <div style="font-size:10px;color:var(--text-dim);text-align:center;margin-top:6px;line-height:1.35;">
-        <div>Servidor ativo em <a id="sideFooterUrl" href="http://127.0.0.1:8795" target="_blank" style="color:var(--accent);text-decoration:none;">http://127.0.0.1:8795</a></div>
-        <div style="margin-top:3px;display:flex;align-items:center;justify-content:center;gap:6px;">
-          <span id="sideVersionLabel">v1.0.0</span>
-          <button id="btnSideUpdateBadge" class="update-pill" style="display:none;" onclick="openGlobalSettingsModal()">Nova versão</button>
-        </div>
-      </div>
     </div>
   </aside>
 
@@ -1381,7 +1672,7 @@ details.resumo-box pre {
       <div class="field form-full">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text);">
           <input id="fAtivo" type="checkbox" checked style="width:auto;height:auto;accent-color:var(--accent);">
-          Ativo para "Gravar ativos" (canais.json)
+          Canal ativo (entra no “Gravar todos”)
         </label>
       </div>
     </div>
@@ -1560,7 +1851,7 @@ details.resumo-box pre {
     </div>
 
     <p style="font-size:12px;color:var(--text-dim);margin:0 0 12px;">
-      Selecione blocos específicos para transcrever, gerar cortes imediatos ou isolar em um Lote do Premiere.
+      Selecione blocos específicos para transcrever, gerar cortes imediatos ou preparar para edição.
     </p>
 
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
@@ -1580,7 +1871,7 @@ details.resumo-box pre {
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button id="btnQueueTranscribeSel" class="btn btn-sm" onclick="runQueueAction('transcribe')">🎙️ Transcrever Selecionados</button>
         <button id="btnQueueClipsSel" class="btn btn-primary btn-sm" onclick="runQueueAction('clips')">✂️ Gerar Cortes Selecionados</button>
-        <button id="btnQueueLoteSel" class="btn btn-ghost btn-sm" onclick="runQueueAction('prepare')">📦 Criar Lote c/ Selecionados</button>
+        <button id="btnQueueLoteSel" class="btn btn-ghost btn-sm" onclick="runQueueAction('prepare')">📦 Preparar p/ Edição c/ Selecionados</button>
       </div>
       <button class="btn btn-sm" onclick="closeQueueModal()">Fechar</button>
     </div>
@@ -1729,7 +2020,7 @@ details.resumo-box pre {
       </div>
       <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;" for="setupChActive">
         <input id="setupChActive" type="checkbox" checked style="width:auto;height:auto;accent-color:var(--accent);">
-        Deixar canal ativo para "Gravar ativos"
+        Deixar canal ativo (entra no "Gravar todos")
       </label>
     </div>
 
@@ -1845,6 +2136,10 @@ const state = {
   editingOriginalName: null,
   dismissedError: false,
   markerDraftNote: '',
+  logFilter: { level: 'all', q: '', hidden: new Set(['CHAT']), paused: false },
+  clipFilter: 'all',
+  momentFilter: 'all',
+  momentDedupe: true,
 };
 
 function formatMmSs(sec) {
@@ -1927,15 +2222,14 @@ function renderSidebar() {
   const chLabel = document.getElementById('sideChannelLabel');
   const chBadge = document.getElementById('sideChannelBadge');
   if (chLabel && chBadge) {
-    if (curCh) {
-      chLabel.textContent = 'Config. Canal:';
-      chBadge.textContent = curCh.nome;
-      chBadge.className = 'badge badge-purple';
-    } else {
-      chLabel.textContent = 'Config. Padrão:';
-      chBadge.textContent = 'Global';
-      chBadge.className = 'badge';
-    }
+    chLabel.textContent = curCh ? 'Configurar canal' : 'Configuração padrão';
+    chBadge.textContent = curCh ? curCh.nome : 'Global';
+  }
+  const actSw = document.getElementById('drawerActiveSwitch');
+  const actCard = document.getElementById('drawerActiveToggle');
+  if (actSw && actCard) {
+    actSw.classList.toggle('on', Boolean(curCh?.ativo));
+    actCard.style.display = (curCh && curCh.in_config) ? 'flex' : 'none';
   }
 
   const rawModoTr = (curCh?.modo_transcricao || data.padroes?.modo_transcricao || 'manual').toLowerCase();
@@ -1973,8 +2267,8 @@ function renderSidebar() {
   }
   if (hintLote) {
     hintLote.textContent = modoLote === 'automatico'
-      ? 'Prepara lote Premiere ao fechar bloco'
-      : 'Prepara lote sob demanda (ao clicar "Lote Premiere")';
+      ? 'Prepara para edição ao fechar o bloco'
+      : 'Prepara sob demanda (ao clicar "Preparar p/ Edição")';
   }
 
   const rawModoXml = (curCh?.modo_xml || data.padroes?.modo_xml || 'manual').toLowerCase();
@@ -2070,9 +2364,9 @@ function renderSidebar() {
   if (data.server_info) {
     const sUrl = data.server_info.url_local || 'http://127.0.0.1:8795';
     const bBadge = document.getElementById('serverBadgeUrl');
-    if (bBadge) { bBadge.href = sUrl; bBadge.textContent = sUrl; }
+    if (bBadge) { bBadge.href = sUrl; bBadge.textContent = sUrl.replace(/^https?:\/\//, ''); }
     const fUrl = document.getElementById('sideFooterUrl');
-    if (fUrl) { fUrl.href = sUrl; fUrl.textContent = sUrl; }
+    if (fUrl) { fUrl.href = sUrl; fUrl.textContent = sUrl.replace(/^https?:\/\//, ''); }
     const mUrl = document.getElementById('exitModalUrl');
     if (mUrl) { mUrl.textContent = sUrl; }
     const netBox = document.getElementById('exitModalNetworkUrl');
@@ -2082,27 +2376,28 @@ function renderSidebar() {
     }
   }
 
+  const aiStatusEl = document.getElementById('sideAiStatus');
+  if (aiStatusEl) {
+    const aiLabels = { llamacpp: 'IA: llama.cpp', local: 'IA: Ollama', local_custom: 'IA: local', api: 'IA: API externa' };
+    aiStatusEl.textContent = aiLabels[aiBackend] || 'Sem IA';
+  }
+
   const listEl = document.getElementById('channelList');
+  const listSig = JSON.stringify([state.selectedChannel, state.data?.analyzing, state.data?.job?.running, state.data?.job?.channel, state.data?.job?.last_message,
+    (data.canais || []).map(c => [c.nome, c.ativo, c.ao_vivo, c.categoria_detectada, c.recording, c.recording_since, c.last_error, c.counts?.['02_para_processar'], c.plataforma])]);
+  if (listEl.dataset.sig === listSig) return;
+  listEl.dataset.sig = listSig;
   listEl.innerHTML = '';
   for (const ch of data.canais) {
     const btn = document.createElement('button');
-    const isInactive = !ch.ativo;
-    btn.className = 'side-item' + (ch.nome === state.selectedChannel ? ' active' : '') + (isInactive ? ' ch-inactive' : '');
-    btn.title = ch.nome + (isInactive ? ' (Desativado)' : '');
-    const plat = platInfo(ch.plataforma);
+    const st = channelStatus(ch);
     const fila = ch.counts['02_para_processar'] || 0;
-
+    btn.className = 'ch-item' + (ch.nome === state.selectedChannel ? ' active' : '') + (!ch.ativo ? ' inactive' : '');
+    btn.title = ch.nome + (!ch.ativo ? ' — inativo (não entra no “Gravar todos”)' : '') + (ch.last_error && !ch.recording ? `\n${ch.last_error}` : '');
     btn.innerHTML = `
-      <span class="ch-left">
-        ${ch.recording ? '<span class="pulse-dot" title="Gravando"></span>' : ''}
-        <span class="ch-name">${escapeHtml(ch.nome)}</span>
-        ${isInactive ? '<span style="font-size:9px;color:var(--text-dim);opacity:0.75;margin-left:2px;">(off)</span>' : ''}
-      </span>
-      <span class="ch-right">
-        ${(!ch.recording && ch.last_error) ? `<span class="err-pill" title="${escapeHtml(ch.last_error)}">!</span>` : ''}
-        ${fila > 0 ? `<span class="queue-pill" title="Blocos na fila">${fila}</span>` : ''}
-        <span class="plat-tag ${plat.cls}">${plat.label}</span>
-      </span>
+      ${channelAvatarHtml(ch, st.dot)}
+      <span class="ch-info"><b>${escapeHtml(ch.nome)}</b><small class="${st.cls}">${escapeHtml(st.text)}</small></span>
+      ${fila > 0 ? `<span class="ch-count" title="Blocos na fila">${fila}</span>` : ''}
     `;
     btn.onclick = () => {
       state.selectedChannel = ch.nome;
@@ -2114,6 +2409,195 @@ function renderSidebar() {
   }
 }
 
+// ---------- Helpers da UI v2 ----------
+const AVATAR_COLORS = ['#7c5cff', '#22c55e', '#f59e0b', '#38bdf8', '#f472b6', '#ef4444', '#14b8a6', '#a855f7'];
+
+function channelAvatarHtml(ch, dot = '') {
+  const name = String(ch?.nome || '?');
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const bg = AVATAR_COLORS[h % AVATAR_COLORS.length];
+  const initial = escapeHtml(name.charAt(0).toUpperCase());
+  const src = `/api/channel/avatar?channel=${encodeURIComponent(name)}`;
+  return `<span class="ch-avatar" style="background:${bg}">
+    <img src="${src}" alt="" loading="lazy" onerror="this.remove()">
+    <span style="position:absolute;inset:0;display:grid;place-items:center;z-index:-1;">${initial}</span>
+    ${dot ? `<span class="st ${dot}"></span>` : ''}
+  </span>`;
+}
+
+function channelStatus(ch) {
+  const plat = platInfo(ch.plataforma).label;
+  const job = state.data?.job;
+  if (ch.recording) return { dot: 'rec', cls: 'rec', text: `● Gravando${ch.recording_since ? ' desde ' + ch.recording_since : ''}` };
+  if (state.data?.analyzing?.[ch.nome]) return { dot: 'work', cls: 'work', text: 'Gerando cortes…' };
+  if (job?.running && job.channel === ch.nome) {
+    const kinds = { transcrever: 'Transcrevendo…', 'auto-whisper': 'Transcrevendo…', preparar: 'Preparando p/ edição…', 'preparar-lote': 'Preparando p/ edição…', finalizar: 'Gerando XML com IA…', cortar: 'Cortando MP4s…', vertical: 'Renderizando 9:16…' };
+    return { dot: 'work', cls: 'work', text: kinds[String(job.kind || '').toLowerCase()] || 'Processando…' };
+  }
+  if (ch.last_error) return { dot: 'err', cls: 'err', text: 'Erro na gravação' };
+  const cat = ch.categoria_detectada ? ` · ${ch.categoria_detectada}` : '';
+  if (ch.ao_vivo === true) {
+    return ch.ativo
+      ? { dot: 'live', cls: 'live', text: `● Ao vivo${cat}` }
+      : { dot: 'live', cls: 'live', text: `Ao vivo · canal inativo` };
+  }
+  if (!ch.ativo) return { dot: 'idle', cls: '', text: `Inativo · ${plat}` };
+  if (ch.ao_vivo == null && ch.url) return { dot: 'idle', cls: '', text: `Verificando… · ${plat}` };
+  return { dot: 'idle', cls: '', text: `Offline · ${plat}` };
+}
+
+function openChannelDrawer() {
+  document.body.classList.add('drawer-open');
+}
+function closeChannelDrawer() {
+  document.body.classList.remove('drawer-open');
+}
+function toggleActiveFromDrawer() {
+  const ch = getSelectedChannelObj();
+  if (!ch || !ch.in_config) return;
+  toggleChannelActive(ch.nome, !ch.ativo);
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.body.classList.contains('drawer-open')) closeChannelDrawer();
+});
+
+// Os seletores do pipeline reaproveitam os <select> da gaveta (mesma lógica de salvar).
+function setPipelineMode(selectId, value) {
+  const sel = document.getElementById(selectId);
+  if (!sel || sel.value === value) return;
+  sel.value = value;
+  sel.dispatchEvent(new Event('change'));
+}
+
+function segHtml(selectId, current, options) {
+  return `<div class="seg">${options.map(([val, label, tip]) =>
+    `<button class="${val === current ? 'on' + (val === 'automatico' ? ' auto' : '') : ''}" title="${escapeHtml(tip)}" onclick="setPipelineMode('${selectId}','${val}')">${label}</button>`
+  ).join('')}</div>`;
+}
+
+function prettyClipTitle(fileName) {
+  let base = String(fileName || '').replace(/\.[^.]+$/, '').replace(/_9x16$/i, '');
+  base = base.replace(/^\d+_/, '').replace(/_\d+s$/, '').replace(/_/g, ' ').trim();
+  return base ? base.charAt(0).toUpperCase() + base.slice(1) : String(fileName || '');
+}
+function clipStartSec(fileName) {
+  const m = String(fileName || '').match(/_(\d+)s(?:_9x16)?\.[^.]+$/i);
+  return m ? Number(m[1]) : null;
+}
+function clipGroupKey(c) {
+  return `${c.group}|${String(c.name).replace(/\.[^.]+$/, '').replace(/_9x16$/i, '')}`;
+}
+
+function recStageText(ch) {
+  if (!ch.recording) return ch.ativo ? 'parado' : 'canal inativo';
+  if (!ch.current_segment) return 'conectando…';
+  const dur = Math.max(1, Number(ch.duracao_bloco_minutos || 10) * 60);
+  return `bloco em captura · ${formatMmSs(ch.current_segment.segundo)} / ${formatMmSs(dur)}`;
+}
+
+// Atualiza só o progresso da gravação, sem redesenhar a tela inteira.
+function updateLiveBits(ch) {
+  if (!ch) return;
+  const sub = document.getElementById('stageRecSub');
+  if (sub) sub.textContent = recStageText(ch);
+  const bar = document.getElementById('stageRecBar');
+  if (bar) {
+    const dur = Math.max(1, Number(ch.duracao_bloco_minutos || 10) * 60);
+    const pos = ch.current_segment ? Number(ch.current_segment.segundo || 0) : 0;
+    bar.style.width = `${ch.recording ? Math.min(100, (pos / dur) * 100) : 0}%`;
+  }
+}
+
+function loteDateLabel(loteId) {
+  const m = String(loteId || '').match(/(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})/);
+  return m ? `${m[3]}/${m[2]} às ${m[4]}:${m[5]}` : '';
+}
+
+// ---------- Log ao vivo ----------
+const LOG_SRC_COLORS = {
+  GRAVADOR: '#ef4444', REC: '#ef4444', CHAT: '#f472b6', TRANSCREVER: '#38bdf8', 'AUTO-WHISPER': '#38bdf8',
+  APP: '#9b85ff', ENV: '#94a3b8', LLAMA: '#f59e0b', IA: '#f59e0b', 'AUTO-CLIP': '#22c55e',
+  CORTAR_MARCADORES: '#14b8a6', CORTAR: '#14b8a6', PREPARAR: '#a78bfa', FINALIZAR: '#a78bfa', UPDATE: '#94a3b8',
+};
+const LOG_SRC_LABELS = { TRANSCREVER: 'Transcrição', 'AUTO-CLIP': 'Cortes', CORTAR_MARCADORES: 'Corte MP4', GRAVADOR: 'Gravador', LLAMA: 'IA', APP: 'App', CHAT: 'Chat', ENV: 'Sistema' };
+
+function isChannelSrc(key) {
+  return (state.data?.canais || []).some(c => String(c.nome).toUpperCase() === key);
+}
+function logSrcColor(src) {
+  const key = String(src || '').toUpperCase();
+  if (LOG_SRC_COLORS[key]) return LOG_SRC_COLORS[key];
+  if (isChannelSrc(key)) return LOG_SRC_COLORS.GRAVADOR;
+  let h = 0;
+  for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+function logSrcLabel(src) {
+  const key = String(src || '').toUpperCase();
+  if (!LOG_SRC_LABELS[key] && isChannelSrc(key)) return 'Gravador';
+  return LOG_SRC_LABELS[key] ||(key.charAt(0) + key.slice(1).toLowerCase()).replace(/[_-]/g, ' ');
+}
+function logLevel(text) {
+  const t = String(text || '');
+  if (/^\s*\[?(aviso|warning|warn)\b|⚠/i.test(t)) return 'warn';
+  if (/\b(erro|error|falha|falhou|exception|traceback|fatal)\b|❌/i.test(t)) return 'err';
+  if (/\b(aviso|warning|warn|indispon[ií]vel|n[aã]o foi poss[ií]vel)\b|⚠/i.test(t)) return 'warn';
+  if (/\b(conclu[ií]d[oa]|finalizad[oa]|salv[oa]s?|pronto|sucesso|fechado)\b|✓|★/i.test(t)) return 'ok';
+  return 'info';
+}
+
+function collectLogs() {
+  const channel = state.selectedChannel;
+  const rawLogs = state.data?.logs;
+  let logs = [];
+  if (rawLogs && typeof rawLogs === 'object' && !Array.isArray(rawLogs)) {
+    const globalLogs = Array.isArray(rawLogs.global) ? rawLogs.global : [];
+    const channelLogs = (channel && Array.isArray(rawLogs.channels?.[channel])) ? rawLogs.channels[channel] : [];
+    logs = channel ? [...globalLogs, ...channelLogs] : [...globalLogs];
+    logs.sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
+    logs = logs.slice(-300);
+  } else if (Array.isArray(rawLogs)) {
+    logs = rawLogs;
+  }
+  return logs;
+}
+
+function countLogLevels() {
+  const out = { warn: 0, err: 0 };
+  for (const l of collectLogs()) {
+    const lv = logLevel(l.text);
+    if (lv === 'warn') out.warn++;
+    else if (lv === 'err') out.err++;
+  }
+  return out;
+}
+
+function setLogLevel(level) {
+  state.logFilter.level = level;
+  document.querySelectorAll('#logLevelSeg button').forEach(b => b.classList.toggle('on', b.dataset.lvl === level));
+  renderLogs(true);
+}
+function toggleLogSource(src) {
+  const hidden = state.logFilter.hidden;
+  if (hidden.has(src)) hidden.delete(src); else hidden.add(src);
+  renderLogs(true);
+}
+function toggleLogPause() {
+  state.logFilter.paused = !state.logFilter.paused;
+  state._lastRenderSig = null;
+  renderMain();
+}
+async function copyVisibleLogs() {
+  const text = (state._visibleLogs || []).map(l => `[${l.ts}] [${l.source}] ${l.text}`).join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`${(state._visibleLogs || []).length} linha(s) copiada(s).`);
+  } catch (_) {
+    showToast('Não foi possível copiar.');
+  }
+}
+
 function renderJobBanner() {
   const job = state.data?.job;
   const banner = document.getElementById('jobBanner');
@@ -2121,6 +2605,21 @@ function renderJobBanner() {
   const dismissBtn = document.getElementById('btnDismissError');
   const cancelBtn = document.getElementById('btnCancelActiveJob');
 
+  // Análise manual de cortes ("Gerar cortes") roda fora do JOB_MGR: mostra a faixa também para ela.
+  const analyzing = state.data?.analyzing || {};
+  const anChannels = Object.keys(analyzing);
+  if (!job?.running && anChannels.length) {
+    const ch = anChannels.includes(state.selectedChannel) ? state.selectedChannel : anChannels[0];
+    const cancelling = Boolean(analyzing[ch]?.cancelling);
+    const lastClipLog = (state.data?.logs?.channels?.[ch] || []).filter(l => String(l.source).toUpperCase() === 'AUTO-CLIP').slice(-1)[0];
+    banner.className = 'job-banner visible';
+    dismissBtn.style.display = 'none';
+    if (cancelBtn) cancelBtn.style.display = cancelling ? 'none' : 'inline-flex';
+    textEl.textContent = cancelling
+      ? `⏳ Cancelando a geração de cortes (${ch})…`
+      : `✂️ Gerando cortes (${ch}) — ${lastClipLog?.text || 'analisando blocos...'}`;
+    return;
+  }
   if (!job) {
     banner.className = 'job-banner';
     return;
@@ -2143,47 +2642,58 @@ function renderJobBanner() {
   banner.className = 'job-banner';
 }
 
-function renderLogs() {
+function renderLogs(force = false) {
   const consoleEl = document.getElementById('logConsole');
   if (!consoleEl) return;
+  if (state.logFilter.paused && !force) return;
   const atBottom = consoleEl.scrollHeight - consoleEl.scrollTop - consoleEl.clientHeight < 40;
 
-  const channel = state.selectedChannel;
-  const rawLogs = state.data?.logs;
-  let logs = [];
+  const logs = collectLogs();
+  const f = state.logFilter;
 
-  if (rawLogs && typeof rawLogs === 'object') {
-    const globalLogs = Array.isArray(rawLogs.global) ? rawLogs.global : [];
-    const channelLogs = (channel && Array.isArray(rawLogs.channels?.[channel])) ? rawLogs.channels[channel] : [];
-    if (channel) {
-      logs = [...globalLogs, ...channelLogs];
-    } else {
-      logs = [...globalLogs];
-    }
-    logs.sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
-    logs = logs.slice(-150);
-  } else if (Array.isArray(rawLogs)) {
-    logs = rawLogs;
+  // Chips de origem (gerados a partir das origens presentes)
+  const chipsEl = document.getElementById('logSrcChips');
+  if (chipsEl) {
+    const srcs = [...new Set(logs.map(l => String(l.source || '').toUpperCase()).filter(Boolean))];
+    for (const s of f.hidden) if (!srcs.includes(s) && s !== 'CHAT') f.hidden.delete(s);
+    chipsEl.innerHTML = srcs.map(s => `
+      <button class="fchip ${f.hidden.has(s) ? '' : 'on'}" onclick="toggleLogSource('${escapeHtml(s)}')" title="Mostrar/ocultar ${escapeHtml(s)}">
+        <span class="d" style="background:${logSrcColor(s)}"></span>${escapeHtml(logSrcLabel(s))}
+      </button>`).join('');
   }
 
-  const titleEl = document.getElementById('logSectionTitle');
-  if (titleEl) {
-    titleEl.textContent = channel ? `Console de logs — ${channel} (+ Sistema)` : 'Console de logs (Sistema & Geral)';
-  }
+  const q = f.q.trim().toLowerCase();
+  const visible = logs.filter(l => {
+    if (f.hidden.has(String(l.source || '').toUpperCase())) return false;
+    const lv = logLevel(l.text);
+    if (f.level === 'warn' && lv !== 'warn' && lv !== 'err') return false;
+    if (f.level === 'err' && lv !== 'err') return false;
+    if (q && !`${l.source} ${l.text}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  state._visibleLogs = visible;
 
-  if (!logs.length) {
-    consoleEl.innerHTML = '<div style="color:var(--text-dim)">Nenhum evento deste canal nesta sessão.</div>';
+  const cntEl = document.getElementById('logCountLabel');
+  if (cntEl) cntEl.textContent = `${visible.length} de ${logs.length} linhas`;
+
+  if (!visible.length) {
+    consoleEl.innerHTML = `<div class="empty-state">${logs.length ? 'Nenhuma linha com esses filtros.' : 'Nenhum evento deste canal nesta sessão.'}</div>`;
     return;
   }
-  consoleEl.innerHTML = logs.map(l => `
-    <div class="log-line">
-      <span class="log-ts">[${escapeHtml(l.ts)}]</span>
-      <span class="log-src">[${escapeHtml(l.source)}]</span>
-      ${l.channel ? `<span class="log-ch" style="color:var(--accent);font-size:11px;font-weight:600;">[@${escapeHtml(l.channel)}]</span>` : ''}
+  let prevSrc = null;
+  consoleEl.innerHTML = visible.map(l => {
+    const src = String(l.source || '').toUpperCase();
+    const lv = logLevel(l.text);
+    const grp = prevSrc !== null && prevSrc !== src ? ' group' : '';
+    prevSrc = src;
+    const ts = String(l.ts || '').replace(/^\[|\]$/g, '');
+    return `<div class="log-line ${lv === 'info' ? '' : lv}${grp}">
+      <span class="log-ts">${escapeHtml(ts)}</span>
+      <span class="log-src" style="color:${logSrcColor(src)}" title="${escapeHtml(src)}${l.channel ? ' · @' + escapeHtml(l.channel) : ''}">${escapeHtml(logSrcLabel(src))}</span>
       <span class="log-txt">${escapeHtml(l.text)}</span>
-    </div>
-  `).join('');
-  if (atBottom) {
+    </div>`;
+  }).join('');
+  if (atBottom || force) {
     consoleEl.scrollTop = consoleEl.scrollHeight;
   }
 }
@@ -2199,17 +2709,17 @@ function renderDetailsAreas(det, forceEstadoOverwrite = false) {
   if (filaBox) {
     const files = det.fila_arquivos || [];
     if (!files.length) {
-      filaBox.innerHTML = '<div class="section-sub">Nenhum arquivo aguardando na fila.</div>';
+      filaBox.innerHTML = '<div class="empty-line">Nenhum arquivo aguardando na fila.</div>';
     } else {
       filaBox.innerHTML = `<div class="fila-list">${files.map(f => `
         <div class="fila-item">
-          <span title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
-          <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
-            <span>${f.size_mb} MB</span>
+          <span style="display:inline-flex;align-items:center;gap:10px;min-width:0;">
+            <span title="${escapeHtml(f.name)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(f.name)}</span>
             ${f.pre_transcribed
-              ? '<span class="badge badge-green">&#10003; Transcrito</span>'
-              : '<span class="badge badge-dim">Sem transcrição</span>'}
+              ? '<span class="badge badge-green" style="flex-shrink:0;">&#10003; transcrito</span>'
+              : '<span class="badge badge-dim" style="flex-shrink:0;">sem transcrição</span>'}
           </span>
+          <span>${f.size_mb} MB</span>
         </div>
       `).join('')}</div>`;
     }
@@ -2237,275 +2747,341 @@ function renderMain() {
   }
 
   const isExample = (ch.url || '').toUpperCase().includes('EXEMPLO');
-  const jobRunning = Boolean(state.data?.job?.running);
+  const chAnalyzing = Boolean(state.data?.analyzing?.[ch.nome]);
+  const jobRunning = Boolean(state.data?.job?.running) || chAnalyzing;
+  const chBusy = chAnalyzing || (Boolean(state.data?.job?.running) && state.data?.job?.channel === ch.nome);
   const c = ch.counts || {};
   const det = state.detailsCache[ch.nome];
 
-  let statusChipHtml = '<span class="status-chip">Pronto</span>';
+  const nomeEsc = escapeHtml(ch.nome);
+  const fila = c['02_para_processar'] || 0;
+  const emAnalise = c['03_em_processamento'] || 0;
+  const emEdicao = c['04_para_edicao'] || 0;
+  const cortes = c['05_cortes_extraidos'] || 0;
+  const descartados = c['06_arquivo_descartados'] || 0;
+  const transcritos = ch.pre_transcribed_count || 0;
+  const padroes = state.data?.padroes || {};
+
+  let statusPill = ch.ativo ? '<span class="pill ok">Pronto</span>' : '<span class="pill off">Inativo</span>';
   if (ch.recording) {
-    statusChipHtml = `<span class="status-chip rec"><span class="pulse-dot"></span>GRAVANDO desde ${escapeHtml(ch.recording_since)}</span>`;
+    statusPill = `<span class="pill rec"><span class="pulse-dot red" style="width:6px;height:6px;"></span>Gravando desde ${escapeHtml(ch.recording_since)}</span>`;
   } else if (isExample) {
-    statusChipHtml = '<span class="status-chip warn">Canal de exemplo — edite com sua URL</span>';
+    statusPill = '<span class="pill warn">Canal de exemplo — edite com sua URL</span>';
+  } else if (ch.last_error) {
+    statusPill = '<span class="pill rec">Gravação pausada</span>';
+  } else if (ch.ao_vivo === true) {
+    statusPill = `<span class="pill ok" title="${escapeHtml(ch.titulo_live || '')}"><span class="pulse-dot" style="width:6px;height:6px;"></span>Ao vivo — não está gravando</span>`;
+  } else if (ch.ao_vivo === false && ch.ativo) {
+    statusPill = '<span class="pill off">Offline</span>';
   }
+
+  const modoTr = (() => { const m = (ch.modo_transcricao || padroes.modo_transcricao || 'manual').toLowerCase(); return ['automatico', 'desativado'].includes(m) ? m : 'manual'; })();
+  const modoLote = (ch.modo_lote || padroes.modo_lote || 'manual').toLowerCase() === 'automatico' ? 'automatico' : 'manual';
+  const modoXml = (ch.modo_xml || padroes.modo_xml || 'manual').toLowerCase() === 'automatico' ? 'automatico' : 'manual';
+  const modoCorte = (ch.modo_corte || padroes.modo_corte || (padroes.modo_analise === 'automatico' ? 'automatico' : 'manual')).toLowerCase() === 'automatico' ? 'automatico' : 'manual';
+  const aiBackend = (ch.ai_backend || padroes.ai_backend || 'desabilitado').toLowerCase();
+  const aiNames = { llamacpp: 'llama.cpp (local)', local: 'Ollama (local)', local_custom: 'IA local custom', api: 'API externa', desabilitado: 'Sem IA' };
+
+  const segDur = Math.max(1, Number(ch.duracao_bloco_minutos || 10) * 60);
+  const segPos = ch.current_segment ? Number(ch.current_segment.segundo || 0) : 0;
+  const recPct = ch.recording ? Math.min(100, (segPos / segDur) * 100) : 0;
+  const trPct = fila > 0 ? Math.min(100, (transcritos / fila) * 100) : 0;
 
   const lotesProcHtml = (ch.lotes_em_processamento || []).length
     ? ch.lotes_em_processamento.map(l => `
-      <div class="lote-row">
+      <div class="lote-card">
+        <div class="lote-ico" style="background:var(--amber-bg);color:var(--amber);">&#129504;</div>
         <div class="lote-info">
           <span class="lote-id">${escapeHtml(l.lote_id)}</span>
           <span class="lote-meta">
             <span>${l.videos_count} bloco(s)</span>
+            ${loteDateLabel(l.lote_id) ? `<span>·</span><span>${loteDateLabel(l.lote_id)}</span>` : ''}
             ${l.has_decision
-              ? '<span class="badge badge-green">decisao_lote.json pronto</span>'
-              : '<span class="badge badge-purple">Pronto para análise</span>'}
+              ? '<span class="badge badge-green">decisão da IA pronta</span>'
+              : '<span class="badge badge-amber">● pronto para análise</span>'}
           </span>
         </div>
         <div class="lote-actions">
-          <button class="btn btn-sm" onclick="openSubdir('${escapeHtml(ch.nome)}','03_em_processamento/${escapeHtml(l.lote_id)}')">&#128194; Abrir pasta</button>
-          <button class="btn btn-primary btn-sm" ${jobRunning ? 'disabled' : ''} onclick="autoAnalyzeAndFinalizeLote('${escapeHtml(ch.nome)}','${escapeHtml(l.lote_id)}')">🤖 Analisar com IA e Gerar XML</button>
-          <button class="btn btn-sm" ${jobRunning ? 'disabled' : ''} title="Extrai cortes MP4 a partir dos blocos deste lote" onclick="analyzeChannelClips('${escapeHtml(ch.nome)}')">✂️ Gerar Cortes</button>
+          <button class="icon-btn" title="Abrir pasta" onclick="openSubdir('${nomeEsc}','03_em_processamento/${escapeHtml(l.lote_id)}')">&#128194;</button>
+          <button class="btn btn-sm" ${jobRunning ? 'disabled' : ''} title="Extrai cortes MP4 a partir dos blocos deste lote" onclick="analyzeChannelClips('${nomeEsc}')">&#9986; Gerar cortes</button>
           ${l.has_decision
-            ? `<button class="btn btn-ghost btn-sm" ${jobRunning ? 'disabled' : ''} onclick="finalizeLote('${escapeHtml(ch.nome)}','${escapeHtml(l.lote_id)}')">Re-gerar XML</button>`
+            ? `<button class="btn btn-ghost btn-sm" ${jobRunning ? 'disabled' : ''} onclick="finalizeLote('${nomeEsc}','${escapeHtml(l.lote_id)}')">Re-gerar XML</button>`
             : ''}
+          <button class="btn btn-primary btn-sm" ${jobRunning ? 'disabled' : ''} onclick="autoAnalyzeAndFinalizeLote('${nomeEsc}','${escapeHtml(l.lote_id)}')">&#129302; Analisar com IA e gerar XML</button>
         </div>
       </div>
     `).join('')
-    : '<div class="section-sub">Nenhum lote em análise no momento.</div>';
+    : '<div class="empty-line">Nenhum lote em análise no momento.</div>';
 
   const lotesEdicaoHtml = (ch.lotes_edicao || []).length
     ? ch.lotes_edicao.map(l => {
-      const xmlText = l.xml_files.length ? l.xml_files.join(', ') : 'Sem XML';
+      const xmlName = l.xml_files.length ? l.xml_files[0] : '';
       const hasEdl = (l.edl_files || []).length > 0;
       const hasCapcut = Boolean(l.has_capcut);
+      const lid = escapeHtml(l.lote_id);
       return `
-        <div style="display:flex;flex-direction:column;gap:4px;">
-          <div class="lote-row">
+        <div class="lote-wrap">
+          <div class="lote-card">
+            <div class="lote-ico" style="background:var(--green-bg);color:var(--green);">&#10003;</div>
             <div class="lote-info">
-              <span class="lote-id">${escapeHtml(l.lote_id)}</span>
+              <span class="lote-id">${lid}</span>
               <span class="lote-meta">
                 <span>${l.videos_count} bloco(s)</span>
-                <span class="badge badge-purple">${escapeHtml(xmlText)}</span>
-                ${hasEdl ? '<span class="badge badge-green">EDL DaVinci</span>' : ''}
-                ${hasCapcut ? '<span class="badge badge-green">CapCut JSON</span>' : ''}
+                ${loteDateLabel(l.lote_id) ? `<span>·</span><span>${loteDateLabel(l.lote_id)}</span>` : ''}
+                ${xmlName ? `<span>·</span><span class="lote-file">${escapeHtml(xmlName)}</span>` : '<span class="badge badge-dim">sem XML</span>'}
                 ${l.cortes_count > 0 ? `<span class="badge badge-green">${l.cortes_count} corte(s) MP4</span>` : ''}
               </span>
             </div>
             <div class="lote-actions">
-              <button class="btn btn-sm" onclick="openSubdir('${escapeHtml(ch.nome)}','04_para_edicao/${escapeHtml(l.lote_id)}')">&#128194; Abrir pasta</button>
-              <button class="btn btn-sm" ${jobRunning ? 'disabled' : ''} onclick="cutLote('${escapeHtml(ch.nome)}','${escapeHtml(l.lote_id)}')">&#9986; Cortar MP4s</button>
-              <button class="btn btn-ghost btn-sm" onclick="exportTimelineLote('${escapeHtml(ch.nome)}','${escapeHtml(l.lote_id)}','edl')">DaVinci</button>
-              <button class="btn btn-ghost btn-sm" onclick="exportTimelineLote('${escapeHtml(ch.nome)}','${escapeHtml(l.lote_id)}','capcut')">CapCut</button>
+              <button class="icon-btn" title="Abrir pasta" onclick="openSubdir('${nomeEsc}','04_para_edicao/${lid}')">&#128194;</button>
+              <button class="btn btn-sm" ${jobRunning ? 'disabled' : ''} onclick="cutLote('${nomeEsc}','${lid}')">&#9986; Cortar MP4s</button>
+              <div class="export-group" title="Exportar a timeline com os marcadores">
+                <span>Exportar</span>
+                <button class="x-pr ${xmlName ? 'done' : ''}" title="Premiere (XML) — abre a pasta do lote" onclick="openSubdir('${nomeEsc}','04_para_edicao/${lid}')">Pr</button>
+                <button class="x-da ${hasEdl ? 'done' : ''}" title="DaVinci Resolve (.edl)${hasEdl ? ' — já gerado' : ''}" onclick="exportTimelineLote('${nomeEsc}','${lid}','edl')">Da</button>
+                <button class="x-cc ${hasCapcut ? 'done' : ''}" title="CapCut Desktop (JSON)${hasCapcut ? ' — já gerado' : ''}" onclick="exportTimelineLote('${nomeEsc}','${lid}','capcut')">Cc</button>
+              </div>
             </div>
           </div>
           ${l.resumo_exists ? `
             <details class="resumo-box">
               <summary>Ver resumo do lote</summary>
-              <pre id="resumoPre_${escapeHtml(l.lote_id)}">Carregando...</pre>
+              <pre id="resumoPre_${lid}">Carregando...</pre>
             </details>
           ` : ''}
         </div>
       `;
     }).join('')
-    : '<div class="section-sub">Nenhum lote finalizado ainda.</div>';
+    : '<div class="empty-line">Nenhum lote pronto para edição ainda.</div>';
+
+  mainEl.classList.toggle('fill', state.activeTab === 'logs');
+  const logCounts = countLogLevels();
+  const nClips = new Set((state.clipsCache[ch.nome] || []).map(clipGroupKey)).size;
 
   mainEl.innerHTML = `
-    <div class="channel-header">
-      <div>
-        <div class="channel-title-row">
-          <h1>${escapeHtml(ch.nome)}</h1>
-          ${statusChipHtml}
-          <div style="margin-left:8px;display:inline-flex;align-items:center;gap:4px;">
-            <label style="font-size:11px;color:var(--text-dim);font-weight:normal;" for="selJogo_${escapeHtml(ch.nome)}">Jogo/Marketing:</label>
-            <select id="selJogo_${escapeHtml(ch.nome)}" style="padding:2px 8px;font-size:11px;border-radius:4px;background:var(--bg-input);border:1px solid var(--hairline-strong);color:var(--accent);" onchange="setChannelJogo('${escapeHtml(ch.nome)}', this.value)">
-              <option value="auto" ${(!ch.jogo || ch.jogo === 'auto') ? 'selected' : ''}>Automático ${ch.categoria_detectada ? `(Ao vivo: ${(ch.tag_detectada || 'geral').toUpperCase()} [${escapeHtml(ch.categoria_detectada)}])` : '(Detectar da live)'}</option>
-              <option value="geral" ${ch.jogo === 'geral' ? 'selected' : ''}>Geral (Regras universais)</option>
-              <option value="gta" ${ch.jogo === 'gta' ? 'selected' : ''}>GTA (Fugas, polícia, perseguição)</option>
-              <option value="fortnite" ${ch.jogo === 'fortnite' ? 'selected' : ''}>Fortnite (Clutch, vitórias, itens)</option>
-              <option value="fps" ${ch.jogo === 'fps' ? 'selected' : ''}>FPS (Valorant, CS2, Apex, COD)</option>
-              <option value="lol" ${ch.jogo === 'lol' ? 'selected' : ''}>LoL / MOBA (Pentakill, Baron)</option>
-            </select>
-          </div>
-        </div>
-        <div class="channel-sub">
-          <span class="channel-url" title="${escapeHtml(ch.url)}">${escapeHtml(ch.url || 'Sem URL cadastrada (pasta manual)')}</span>
-          <span>&bull; ${ch.duracao_bloco_minutos} min/bloco &bull; ${escapeHtml(ch.qualidade)} &bull; ${escapeHtml(ch.motor)}</span>
+    <div class="ch-header">
+      ${channelAvatarHtml(ch)}
+      <div class="ch-title">
+        <h1>${nomeEsc} ${statusPill}</h1>
+        <div class="meta">
+          ${ch.url ? `<a href="${escapeHtml(ch.url)}" target="_blank" title="${escapeHtml(ch.url)}">${escapeHtml(String(ch.url).replace(/^https?:\/\/(www\.)?/, ''))}</a>` : '<span>Sem URL cadastrada (pasta manual)</span>'}
+          <span>·</span><span>blocos de ${ch.duracao_bloco_minutos} min</span>
+          <span>·</span><span>${escapeHtml(ch.qualidade)}</span>
         </div>
       </div>
-
       <div class="header-actions">
-        ${ch.in_config ? `
-          <label class="switch-wrap" title="Define se o canal inicia com 'Gravar ativos'">
-            <input type="checkbox" ${ch.ativo ? 'checked' : ''} onchange="toggleChannelActive('${escapeHtml(ch.nome)}', this.checked)">
-            Ativo
-          </label>
-        ` : ''}
-        <button class="btn btn-sm" onclick="openChannelModal('${escapeHtml(ch.nome)}')">Editar</button>
         ${ch.recording
-          ? `<button class="btn btn-red btn-sm" onclick="stopChannel('${escapeHtml(ch.nome)}')">&#9632; Parar</button>`
-          : `<button class="btn btn-green btn-sm" ${(!ch.url || isExample) ? 'disabled' : ''} onclick="startChannel('${escapeHtml(ch.nome)}')">&#9679; Gravar</button>`}
-        <button class="btn btn-sm" ${jobRunning || (c['02_para_processar'] || 0) === 0 ? 'disabled' : ''} title="${(c['02_para_processar'] || 0) === 0 ? 'Fila 02 vazia' : 'Transcreve blocos pendentes da fila'}" onclick="transcribeChannelQueue('${escapeHtml(ch.nome)}')">🎙️ Transcrever Fila</button>
-        <button class="btn btn-primary btn-sm" ${jobRunning || ((c['02_para_processar'] || 0) === 0 && (c['03_em_processamento'] || 0) === 0) ? 'disabled' : ''} title="${((c['02_para_processar'] || 0) === 0 && (c['03_em_processamento'] || 0) === 0) ? 'Nenhum vídeo na fila ou em lotes' : 'Gera cortes a partir da fila ou dos lotes em análise'}" onclick="analyzeChannelClips('${escapeHtml(ch.nome)}')">✂️ Gerar Cortes</button>
-        <button class="btn btn-ghost btn-sm" ${jobRunning || (c['02_para_processar'] || 0) === 0 ? 'disabled' : ''} title="${(c['02_para_processar'] || 0) === 0 ? 'Fila 02 vazia' : 'Prepara novo lote para o Premiere'}" onclick="prepareChannel('${escapeHtml(ch.nome)}')">📦 Lote Premiere</button>
+          ? `<button class="btn btn-red btn-sm" onclick="stopChannel('${nomeEsc}')">&#9632; Parar gravação</button>`
+          : `<button class="btn btn-green btn-sm" ${(!ch.url || isExample) ? 'disabled' : ''} onclick="startChannel('${nomeEsc}')">&#9679; Gravar</button>`}
+        <div class="btn-group">
+          <button class="btn btn-sm" ${jobRunning || fila === 0 ? 'disabled' : ''} title="${fila === 0 ? 'Fila vazia' : 'Transcreve os blocos pendentes da fila'}" onclick="transcribeChannelQueue('${nomeEsc}')">&#127897; Transcrever</button>
+          <button class="btn btn-sm" ${jobRunning || (fila === 0 && emAnalise === 0) ? 'disabled' : ''} title="${(fila === 0 && emAnalise === 0) ? 'Nenhum vídeo na fila ou em lotes' : 'Gera cortes a partir da fila ou dos lotes em análise'}" onclick="analyzeChannelClips('${nomeEsc}')">&#9986; Gerar cortes</button>
+          <button class="btn btn-sm" ${jobRunning || fila === 0 ? 'disabled' : ''} title="${fila === 0 ? 'Fila vazia' : 'Prepara um lote para edição (Premiere, DaVinci, CapCut)'}" onclick="prepareChannel('${nomeEsc}')">&#128230; Preparar p/ Edição</button>
+        </div>
+        ${chBusy ? `<button class="btn btn-red btn-sm" onclick="cancelActiveJob()" title="Cancela a tarefa em execução deste canal (corte, transcrição, preparo…)">&#9940; Cancelar tarefa</button>` : ''}
+        <button class="icon-btn" title="Configurar canal" onclick="openChannelDrawer()">&#9881;</button>
       </div>
     </div>
 
-    ${(!ch.recording && ch.last_error) ? `
-      <div class="channel-error-banner">
-        <span>&#9888; <strong>Gravação pausada:</strong> ${escapeHtml(ch.last_error)}</span>
-        <button class="btn btn-sm" onclick="openChannelModal('${escapeHtml(ch.nome)}')">Editar canal (Cookies/Config)</button>
-      </div>
-    ` : ''}
-
-    ${ch.recording ? `
-      <div class="marker-live-bar">
-        <button id="btnAddMarker" class="btn btn-primary btn-sm" ${!ch.current_segment ? 'disabled' : ''} onclick="addManualMarker('${escapeHtml(ch.nome)}')">&#9733; Marcar ponto (M)</button>
-        <input id="inputMarkerNote" type="text" value="${escapeHtml(state.markerDraftNote)}" placeholder="Nota rápida opcional (Enter marca)..." oninput="state.markerDraftNote = this.value" onkeydown="if(event.key==='Enter'){event.preventDefault();addManualMarker('${escapeHtml(ch.nome)}');}">
-        <span id="markerPosLabel" class="marker-live-meta">${ch.current_segment ? `Bloco atual: ${formatMmSs(ch.current_segment.segundo)}` : 'Conectando...'}</span>
-        <span id="markerCountLabel" class="badge badge-purple">${(ch.manual_markers || []).length} ponto(s)</span>
-      </div>
-    ` : ''}
-
-    <div class="funnel-grid">
-      <button class="funnel-card" onclick="openSubdir('${escapeHtml(ch.nome)}','01_gravando')">
-        <div class="funnel-label"><span>01 Gravando</span><span>&#128194;</span></div>
-        <div class="funnel-value">${c['01_gravando'] || 0}</div>
-        <div class="funnel-hint">Em captura</div>
-      </button>
-      <button class="funnel-card ${(c['02_para_processar'] || 0) > 0 ? 'highlight' : ''}" onclick="openQueueModal('${escapeHtml(ch.nome)}')">
-        <div class="funnel-label"><span>02 Fila</span><span>&#9776; Gerenciar</span></div>
-        <div class="funnel-value">${c['02_para_processar'] || 0}</div>
-        <div class="funnel-hint">${((c['02_para_processar'] || 0) > 0 && (ch.pre_transcribed_count || 0) > 0) ? `${ch.pre_transcribed_count}/${c['02_para_processar']} transcrito(s)` : 'Clique p/ selecionar blocos'}</div>
-      </button>
-      <button class="funnel-card" onclick="openSubdir('${escapeHtml(ch.nome)}','03_em_processamento')">
-        <div class="funnel-label"><span>03 Em Análise</span><span>&#128194;</span></div>
-        <div class="funnel-value">${c['03_em_processamento'] || 0}</div>
-        <div class="funnel-hint">Lotes abertos</div>
-      </button>
-      <button class="funnel-card ${(c['04_para_edicao'] || 0) > 0 ? 'ready' : ''}" onclick="openSubdir('${escapeHtml(ch.nome)}','04_para_edicao')">
-        <div class="funnel-label"><span>04 Edição/XML</span><span>&#128194;</span></div>
-        <div class="funnel-value">${c['04_para_edicao'] || 0}</div>
-        <div class="funnel-hint">Lotes p/ Premiere</div>
-      </button>
-      <button class="funnel-card" onclick="openSubdir('${escapeHtml(ch.nome)}','05_cortes_extraidos')">
-        <div class="funnel-label"><span>05 Cortes</span><span>&#128194;</span></div>
-        <div class="funnel-value">${c['05_cortes_extraidos'] || 0}</div>
-        <div class="funnel-hint">MP4s extraídos</div>
-      </button>
-      <button class="funnel-card" onclick="openSubdir('${escapeHtml(ch.nome)}','06_arquivo_descartados')">
-        <div class="funnel-label"><span>06 Descartados</span><span>&#128194;</span></div>
-        <div class="funnel-value">${c['06_arquivo_descartados'] || 0}</div>
-        <div class="funnel-hint">Arquivo morto</div>
-      </button>
-    </div>
-
-    <div class="tabs-bar">
-      <button class="tab-btn ${state.activeTab === 'lotes' ? 'active' : ''}" onclick="switchTab('lotes')">Lotes &amp; Timelines</button>
-      <button class="tab-btn ${state.activeTab === 'clips' ? 'active' : ''}" onclick="switchTab('clips')">Clipes &amp; Analytics</button>
-      <button class="tab-btn ${state.activeTab === 'estado' ? 'active' : ''}" onclick="switchTab('estado')">Diário da Live</button>
-      <button class="tab-btn ${state.activeTab === 'logs' ? 'active' : ''}" onclick="switchTab('logs')">Log ao Vivo</button>
-    </div>
-
-    <div id="tab-lotes" class="tab-panel ${state.activeTab === 'lotes' ? 'active' : ''}">
-      ${(ch.manual_markers || []).length ? `
-        <div class="section-card">
-          <div class="section-head">
-            <span class="section-title">&#9733; Pontos marcados ao vivo</span>
-            <span class="section-sub">Entram como marcadores no XML e têm prioridade para a IA</span>
-          </div>
-          <div class="manual-marker-list">
-            ${ch.manual_markers.map(m => `
-              <div class="manual-marker-row">
-                <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;">
-                  <span class="badge badge-purple">${formatMmSs(m.segundo)}</span>
-                  <span style="font-family:var(--font-mono);color:var(--text-muted);font-size:11.5px;">${escapeHtml(m.arquivo)}</span>
-                  <span>${escapeHtml(m.nota || '(sem nota)')}</span>
-                </div>
-                <button class="btn btn-ghost btn-sm" title="Remover marcador" onclick="deleteManualMarker('${escapeHtml(ch.nome)}','${escapeHtml(m.id)}')">&times;</button>
-              </div>
-            `).join('')}
-          </div>
+    <div class="ch-body">
+      ${(!ch.recording && ch.last_error) ? `
+        <div class="channel-error-banner">
+          <span>&#9888; <strong>Gravação pausada:</strong> ${escapeHtml(ch.last_error)}</span>
+          <button class="btn btn-sm" onclick="openChannelModal('${nomeEsc}')">Editar canal (cookies/config)</button>
         </div>
       ` : ''}
 
-      <div class="section-card">
-        <div class="section-head">
-          <span class="section-title">Blocos na fila</span>
-          <button class="btn btn-sm" onclick="loadDetails('${escapeHtml(ch.nome)}')">Atualizar fila</button>
+      ${ch.recording ? `
+        <div class="marker-live-bar">
+          <button id="btnAddMarker" class="btn btn-primary btn-sm" ${!ch.current_segment ? 'disabled' : ''} onclick="addManualMarker('${nomeEsc}')">&#9733; Marcar ponto (M)</button>
+          <input id="inputMarkerNote" type="text" value="${escapeHtml(state.markerDraftNote)}" placeholder="Nota rápida opcional (Enter marca)..." oninput="state.markerDraftNote = this.value" onkeydown="if(event.key==='Enter'){event.preventDefault();addManualMarker('${nomeEsc}');}">
+          <span id="markerPosLabel" class="marker-live-meta">${ch.current_segment ? `Bloco atual: ${formatMmSs(ch.current_segment.segundo)}` : 'Conectando...'}</span>
+          <span id="markerCountLabel" class="badge badge-purple">${(ch.manual_markers || []).length} ponto(s)</span>
         </div>
-        <div id="filaArquivosBox"><div class="section-sub">Carregando...</div></div>
+      ` : ''}
+
+      <div class="pipeline">
+        <div class="stage">
+          <div class="stage-top"><span class="stage-ico" style="background:var(--red-bg);color:var(--red);">&#9679;</span>Gravação<button class="stage-open" title="Abrir 01_gravando" onclick="openSubdir('${nomeEsc}','01_gravando')">&#128194;</button></div>
+          <div class="stage-count">${c['01_gravando'] || 0}</div>
+          <div id="stageRecSub" class="stage-sub">${recStageText(ch)}</div>
+          <div class="stage-bar"><i id="stageRecBar" style="width:${recPct}%;background:var(--red);"></i></div>
+        </div>
+        <div class="stage">
+          <div class="stage-top"><span class="stage-ico" style="background:var(--blue-bg);color:var(--blue);">&#127897;</span>Transcrição<button class="stage-open" title="Abrir 02_para_processar" onclick="openSubdir('${nomeEsc}','02_para_processar')">&#128194;</button></div>
+          <div class="stage-count click" title="Gerenciar blocos da fila" onclick="openQueueModal('${nomeEsc}')">${fila}</div>
+          <div class="stage-sub">${fila ? `na fila · ${transcritos} transcrito(s) · <a onclick="openQueueModal('${nomeEsc}')">gerenciar</a>` : 'fila vazia'}</div>
+          <div class="stage-bar"><i style="width:${trPct}%;background:var(--blue);"></i></div>
+          ${segHtml('modoTranscricaoSelect', modoTr, [
+            ['automatico', 'Auto', 'Transcreve cada bloco assim que ele fecha'],
+            ['manual', 'Manual', 'Só transcreve quando você clica em Transcrever ou Gerar cortes'],
+            ['desativado', 'Sem Whisper', 'Nunca usa Whisper: cortes só por áudio, chat e cenas'],
+          ])}
+        </div>
+        <div class="stage">
+          <div class="stage-top"><span class="stage-ico" style="background:var(--amber-bg);color:var(--amber);">&#129504;</span>Análise IA<button class="stage-open" title="Abrir 03_em_processamento" onclick="openSubdir('${nomeEsc}','03_em_processamento')">&#128194;</button></div>
+          <div class="stage-count">${emAnalise}</div>
+          <div class="stage-sub">${emAnalise ? 'lote(s) aguardando IA' : 'nenhum lote em análise'}</div>
+          <div class="stage-bar"><i style="width:${emAnalise ? 100 : 0}%;background:var(--amber);"></i></div>
+          ${segHtml('modoLoteSelect', modoLote, [
+            ['automatico', 'Auto', 'Prepara o lote p/ edição automaticamente quando o bloco fecha'],
+            ['manual', 'Manual', 'Só prepara quando você clica em Preparar p/ Edição'],
+          ])}
+        </div>
+        <div class="stage">
+          <div class="stage-top"><span class="stage-ico" style="background:var(--accent-bg);color:var(--accent-2);">&#128230;</span>Edição<button class="stage-open" title="Abrir 04_para_edicao" onclick="openSubdir('${nomeEsc}','04_para_edicao')">&#128194;</button></div>
+          <div class="stage-count">${emEdicao}</div>
+          <div class="stage-sub">${emEdicao ? 'pronto(s) p/ edição' : 'nenhum pronto p/ edição'}</div>
+          <div class="stage-bar"><i style="width:${emEdicao ? 100 : 0}%;background:var(--accent);"></i></div>
+          ${segHtml('modoXmlSelect', modoXml, [
+            ['automatico', 'Auto', 'Analisa com IA e gera o XML automaticamente ao preparar o lote'],
+            ['manual', 'Manual', 'Só gera o XML quando você clica em Analisar com IA'],
+          ])}
+        </div>
+        <div class="stage">
+          <div class="stage-top"><span class="stage-ico" style="background:var(--green-bg);color:var(--green);">&#9986;</span>Cortes<button class="stage-open" title="Abrir 05_cortes_extraidos" onclick="openSubdir('${nomeEsc}','05_cortes_extraidos')">&#128194;</button></div>
+          <div class="stage-count">${cortes}</div>
+          <div class="stage-sub">MP4s${descartados ? ` · <a onclick="openSubdir('${nomeEsc}','06_arquivo_descartados')">${descartados} descartado(s)</a>` : ''}</div>
+          <div class="stage-bar"><i style="width:${cortes ? 100 : 0}%;background:var(--green);"></i></div>
+          ${segHtml('modoCorteSelect', modoCorte, [
+            ['automatico', 'Auto', 'Analisa e corta os clipes automaticamente quando o bloco fecha'],
+            ['manual', 'Manual', 'Só corta quando você clica em Gerar cortes'],
+          ])}
+        </div>
       </div>
 
-      <div class="section-card">
-        <div class="section-head">
-          <span class="section-title">Em análise</span>
-          <span class="section-sub">Lotes aguardando análise da IA para virar timeline</span>
-        </div>
-        ${lotesProcHtml}
+      <div class="chip-row">
+        <span class="chip">&#127918; Jogo:
+          <select id="selJogo_${nomeEsc}" onchange="setChannelJogo('${nomeEsc}', this.value)">
+            <option value="auto" ${(!ch.jogo || ch.jogo === 'auto') ? 'selected' : ''}>Automático ${ch.categoria_detectada ? `(${escapeHtml(ch.categoria_detectada)})` : '(detectar da live)'}</option>
+            <option value="geral" ${ch.jogo === 'geral' ? 'selected' : ''}>Geral (regras universais)</option>
+            <option value="gta" ${ch.jogo === 'gta' ? 'selected' : ''}>GTA (fugas, polícia, perseguição)</option>
+            <option value="fortnite" ${ch.jogo === 'fortnite' ? 'selected' : ''}>Fortnite (clutch, vitórias, itens)</option>
+            <option value="fps" ${ch.jogo === 'fps' ? 'selected' : ''}>FPS (Valorant, CS2, Apex, COD)</option>
+            <option value="lol" ${ch.jogo === 'lol' ? 'selected' : ''}>LoL / MOBA (pentakill, Baron)</option>
+          </select>
+        </span>
+        <button class="chip" onclick="openChannelDrawer()" title="Alterar a IA do canal"><span class="d" style="background:${aiBackend === 'desabilitado' ? 'var(--text-dim)' : 'var(--green)'}"></span>IA: <b>${escapeHtml(aiNames[aiBackend] || aiBackend)}</b></button>
+        <button class="chip" onclick="openChannelDrawer()" title="Excluir o bloco bruto após cortar os MP4s">&#129529; Limpar fila pós-clip: <b>${ch.deletar_bloco_apos_clip ? 'on' : 'off'}</b></button>
       </div>
 
-      <div class="section-card">
-        <div class="section-head">
-          <span class="section-title">Prontos para Edição</span>
-          <span class="section-sub">Exporte para Premiere, DaVinci Resolve ou CapCut</span>
-        </div>
-        ${lotesEdicaoHtml}
+      <div class="tabs-bar">
+        <button class="tab-btn ${state.activeTab === 'lotes' ? 'active' : ''}" onclick="switchTab('lotes')">Lotes &amp; Timelines ${(emAnalise + emEdicao + fila) ? `<span class="tab-n">${emAnalise + emEdicao + fila}</span>` : ''}</button>
+        <button class="tab-btn ${state.activeTab === 'clips' ? 'active' : ''}" onclick="switchTab('clips')">Clipes &amp; Analytics ${nClips ? `<span class="tab-n">${nClips}</span>` : ''}</button>
+        <button class="tab-btn ${state.activeTab === 'estado' ? 'active' : ''}" onclick="switchTab('estado')">Diário da Live</button>
+        <button class="tab-btn ${state.activeTab === 'logs' ? 'active' : ''}" onclick="switchTab('logs')">Log ao vivo ${logCounts.err ? `<span class="tab-n err">${logCounts.err} erro(s)</span>` : (logCounts.warn ? `<span class="tab-n warn">${logCounts.warn} aviso(s)</span>` : '')}</button>
       </div>
-    </div>
 
-    <div id="tab-clips" class="tab-panel ${state.activeTab === 'clips' ? 'active' : ''}">
-      <div class="section-card">
-        <div class="section-head">
-          <div>
-            <div class="section-title">Mini Player &amp; Biblioteca de Cortes</div>
-            <div class="section-sub">Assista com legendas SRT e converta para Vertical 9:16</div>
+      <div id="tab-lotes" class="tab-panel ${state.activeTab === 'lotes' ? 'active' : ''}">
+        ${(ch.manual_markers || []).length ? `
+          <div class="section-card">
+            <div class="section-head">
+              <span class="section-title">&#9733; Pontos marcados ao vivo</span>
+              <span class="section-sub">Entram como marcadores no XML e têm prioridade para a IA</span>
+            </div>
+            <div class="section-body">
+              <div class="manual-marker-list">
+                ${ch.manual_markers.map(m => `
+                  <div class="manual-marker-row">
+                    <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;">
+                      <span class="badge badge-purple">${formatMmSs(m.segundo)}</span>
+                      <span style="font-family:var(--font-mono);color:var(--text-muted);font-size:11.5px;">${escapeHtml(m.arquivo)}</span>
+                      <span>${escapeHtml(m.nota || '(sem nota)')}</span>
+                    </div>
+                    <button class="btn btn-ghost btn-sm" title="Remover marcador" onclick="deleteManualMarker('${nomeEsc}','${escapeHtml(m.id)}')">&times;</button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
           </div>
-          <div style="display:flex;gap:6px;">
-            <button class="btn btn-sm" onclick="loadClipsAndAnalytics('${escapeHtml(ch.nome)}')">Atualizar</button>
-            <button class="btn btn-sm" onclick="openSubdir('${escapeHtml(ch.nome)}','05_cortes_extraidos')">&#128194; Abrir pasta</button>
+        ` : ''}
+
+        <div class="section-card">
+          <div class="section-head">
+            <span class="section-title">Blocos na fila</span>
+            <span class="section-sub">02_para_processar${fila ? ` · ${fila} bloco(s)` : ''}</span>
+            <div class="section-actions">
+              <button class="btn btn-ghost btn-sm" onclick="loadDetails('${nomeEsc}')" title="Recarregar a lista">&#8635; Atualizar</button>
+              <button class="btn btn-sm" ${fila === 0 ? 'disabled' : ''} onclick="openQueueModal('${nomeEsc}')">&#9776; Selecionar blocos</button>
+            </div>
           </div>
+          <div id="filaArquivosBox"><div class="empty-line">Carregando...</div></div>
         </div>
-        <div id="clipsStudioContainer">
-          <div class="section-sub">Carregando clipes...</div>
+
+        <div class="section-card">
+          <div class="section-head">
+            <span class="section-title">Em análise</span>
+            <span class="section-sub">lotes aguardando a IA virar timeline</span>
+          </div>
+          ${lotesProcHtml}
+        </div>
+
+        <div class="section-card">
+          <div class="section-head">
+            <span class="section-title">Prontos p/ edição</span>
+            <span class="section-sub">Premiere · DaVinci · CapCut</span>
+          </div>
+          ${lotesEdicaoHtml}
         </div>
       </div>
 
-      <div class="section-card">
-        <div class="section-head">
-          <div>
-            <div class="section-title">Dashboard de Picos de Emoção</div>
-            <div class="section-sub">Linha do tempo multimodal: Áudio, Palavras-chave, Chat Twitch e Mudanças de Cena / OCR</div>
+      <div id="tab-clips" class="tab-panel ${state.activeTab === 'clips' ? 'active' : ''}">
+        <div id="clipsStudioContainer"><div class="empty-state">Carregando clipes...</div></div>
+
+        <div class="section-card">
+          <div class="section-head">
+            <span class="section-title">Picos de emoção</span>
+            <span id="analyticsBlockSub" class="section-sub"></span>
+            <div class="section-actions">
+              <select id="analyticsBlockSelect" style="max-width:300px;height:28px;padding:0 8px;border-radius:6px;background:var(--bg-input);border:1px solid var(--hairline-strong);color:var(--text);font-size:11.5px;" onchange="onSelectAnalyticsBlock(this.value)"></select>
+            </div>
           </div>
-          <select id="analyticsBlockSelect" style="max-width:280px;height:30px;padding:0 8px;border-radius:6px;background:var(--bg-input);border:1px solid var(--hairline-strong);color:var(--text);font-size:12px;" onchange="onSelectAnalyticsBlock(this.value)"></select>
-        </div>
-        <div id="analyticsDashboardContainer">
-          <div class="section-sub">Carregando métricas dos blocos analisados...</div>
+          <div id="analyticsDashboardContainer"><div class="empty-line">Carregando métricas dos blocos analisados...</div></div>
         </div>
       </div>
-    </div>
 
-    <div id="tab-estado" class="tab-panel ${state.activeTab === 'estado' ? 'active' : ''}">
-      <div class="section-card">
-        <div class="section-head">
-          <div>
-            <div class="section-title">Diário vivo da live</div>
-            <div class="section-sub">Contexto lido pela IA para entender missões, desafios e piadas entre rodadas</div>
+      <div id="tab-estado" class="tab-panel ${state.activeTab === 'estado' ? 'active' : ''}">
+        <div class="section-card">
+          <div class="section-head">
+            <div>
+              <div class="section-title">Diário vivo da live</div>
+              <div class="section-sub">Contexto lido pela IA para entender missões, desafios e piadas entre rodadas</div>
+            </div>
+            <div class="section-actions">
+              <button class="btn btn-sm" onclick="loadDetails('${nomeEsc}', true)">Recarregar</button>
+              <button class="btn btn-primary btn-sm" onclick="saveEstado('${nomeEsc}')">&#128190; Salvar estado</button>
+            </div>
           </div>
-          <div style="display:flex;gap:8px;">
-            <button class="btn btn-sm" onclick="loadDetails('${escapeHtml(ch.nome)}', true)">Recarregar</button>
-            <button class="btn btn-primary btn-sm" onclick="saveEstado('${escapeHtml(ch.nome)}')">&#128190; Salvar estado</button>
+          <div class="section-body">
+            <textarea id="estadoEditor" class="estado-editor" oninput="state.estadoDirty = true"></textarea>
           </div>
         </div>
-        <textarea id="estadoEditor" class="estado-editor" oninput="state.estadoDirty = true"></textarea>
       </div>
-    </div>
 
-    <div id="tab-logs" class="tab-panel ${state.activeTab === 'logs' ? 'active' : ''}">
-      <div class="section-card">
-        <div class="section-head">
-          <span id="logSectionTitle" class="section-title">Console de logs</span>
-          <button class="btn btn-sm" onclick="clearLogs()">Limpar tela</button>
+      <div id="tab-logs" class="tab-panel ${state.activeTab === 'logs' ? 'active' : ''}">
+        <div class="log-wrap">
+          <div class="log-toolbar">
+            <span id="logSrcChips" style="display:contents;"></span>
+            <span class="log-sep"></span>
+            <div class="seg-inline" id="logLevelSeg">
+              <button data-lvl="all" class="${state.logFilter.level === 'all' ? 'on' : ''}" onclick="setLogLevel('all')">Tudo</button>
+              <button data-lvl="warn" class="${state.logFilter.level === 'warn' ? 'on' : ''}" onclick="setLogLevel('warn')">Avisos</button>
+              <button data-lvl="err" class="${state.logFilter.level === 'err' ? 'on' : ''}" onclick="setLogLevel('err')">Erros</button>
+            </div>
+            <label class="log-search">&#8981;<input id="logSearchInput" placeholder="Buscar no log…" value="${escapeHtml(state.logFilter.q)}" oninput="state.logFilter.q = this.value; renderLogs(true);"></label>
+          </div>
+          <div id="logConsole" class="log-console"></div>
+          <div class="log-foot">
+            <span id="logLiveLabel" class="live ${state.logFilter.paused ? 'paused' : ''}"><i></i>${state.logFilter.paused ? 'Pausado' : 'Ao vivo · rolagem automática'}</span>
+            <span id="logCountLabel"></span>
+            <span id="logSectionTitle" style="display:none;"></span>
+            <div class="right">
+              <button class="btn btn-ghost btn-sm" onclick="toggleLogPause()">${state.logFilter.paused ? '&#9654; Retomar' : '&#9208; Pausar'}</button>
+              <button class="btn btn-ghost btn-sm" onclick="copyVisibleLogs()">&#10697; Copiar</button>
+              <button class="btn btn-ghost btn-sm" onclick="clearLogs()">&#128465; Limpar</button>
+            </div>
+          </div>
         </div>
-        <div id="logConsole" class="log-console"></div>
       </div>
     </div>
   `;
@@ -2598,13 +3174,22 @@ async function refreshState() {
       recording: ch?.recording,
       lastError: ch?.last_error,
       counts: ch?.counts,
+      ativo: ch?.ativo,
+      aoVivo: ch?.ao_vivo,
+      modos: [ch?.modo_transcricao, ch?.modo_lote, ch?.modo_xml, ch?.modo_corte, ch?.ai_backend, ch?.deletar_bloco_apos_clip],
+      padroes: [data.padroes?.modo_transcricao, data.padroes?.modo_lote, data.padroes?.modo_xml, data.padroes?.modo_corte, data.padroes?.ai_backend],
+      preTr: ch?.pre_transcribed_count,
+      hasSegment: Boolean(ch?.current_segment),
+      lotes: [(ch?.lotes_em_processamento || []).map(l => l.lote_id + l.has_decision), (ch?.lotes_edicao || []).map(l => l.lote_id + (l.edl_files || []).length + l.has_capcut + l.cortes_count)],
       jogo: ch?.jogo,
       catDet: ch?.categoria_detectada,
       jobRunning: data?.job?.running,
+      analyzing: JSON.stringify(data?.analyzing || {}),
       jobText: data?.job?.text,
       detailsLen: state.detailsCache?.[ch?.nome]?.resumos?.length,
     });
 
+    updateLiveBits(ch);
     const curLogsSig = JSON.stringify(data.logs || {});
     if (state.activeTab === 'logs' && document.getElementById('logConsole')) {
       if (curLogsSig !== state._prevLogsSig || prevSelected !== state.selectedChannel) {
@@ -2918,7 +3503,7 @@ document.getElementById('modoLoteSelect').onchange = async (e) => {
     showToast(
       modo === 'automatico'
         ? `${targetChannel ? `[${targetChannel}] ` : ''}Lote automático ativado (ao fechar bloco).`
-        : `${targetChannel ? `[${targetChannel}] ` : ''}Lote manual: sob demanda ("Lote Premiere").`
+        : `${targetChannel ? `[${targetChannel}] ` : ''}Preparo manual: sob demanda ("Preparar p/ Edição").`
     );
     await refreshState();
   } catch (err) {
@@ -3950,8 +4535,9 @@ async function checkUpdatesUI(force = false) {
 
     if (res.has_update) {
       if (badge) {
-        badge.style.display = 'inline-flex';
-        badge.textContent = `Atualizar ${res.remote_version}`;
+        badge.style.display = 'flex';
+        const upTxt = document.getElementById('sideUpdateText');
+        if (upTxt) upTxt.textContent = `v${String(res.current_version || '').replace(/^v/, '')} → v${String(res.remote_version || '').replace(/^v/, '')} · clique para instalar`;
       }
       if (box) {
         box.innerHTML = `<span style="color:#4ade80;">Nova versão disponível: <b>${escapeHtml(res.remote_version)}</b></span> (atual: ${escapeHtml(res.current_version)})`;
@@ -4094,6 +4680,25 @@ async function exportTimelineLote(chName, loteId, format) {
 // MINI PLAYER DE CLIPES & DASHBOARD DE PICOS DE EMOCAO
 // ============================================================================
 
+// Rótulos legíveis para os tipos internos de momento (audio_peak, text_peak, ...).
+const MOMENT_TYPES = {
+  audio_peak:   { label: 'Pico de áudio',     icon: '🔊', color: '#38bdf8' },
+  text_peak:    { label: 'Fala marcante',     icon: '💬', color: '#a78bfa' },
+  chat_peak:    { label: 'Chat agitado',      icon: '🔥', color: '#facc15' },
+  ai:           { label: 'Sugestão da IA',    icon: '✨', color: '#f472b6' },
+  scene_change: { label: 'Mudança de cena',   icon: '🎬', color: '#4ade80' },
+  ocr_screen:   { label: 'Texto na tela',     icon: '🔤', color: '#4ade80' },
+  vision_ai:    { label: 'Destaque visual',   icon: '👁', color: '#4ade80' },
+  corte_forte:  { label: 'Corte forte',       icon: '⚡', color: '#fb923c' },
+  destaque:     { label: 'Destaque',          icon: '⭐', color: '#fbbf24' },
+  manual:       { label: 'Marcador manual',   icon: '📍', color: '#e2e8f0' },
+};
+
+function momentTypeBadge(tipo) {
+  const t = MOMENT_TYPES[tipo] || { label: 'Momento', icon: '•', color: '#94a3b8' };
+  return `<span class="badge" title="${escapeHtml(tipo || '')}" style="background:${t.color}1f;color:${t.color};border:1px solid ${t.color}55;white-space:nowrap;">${t.icon} ${escapeHtml(t.label)}</span>`;
+}
+
 async function loadClipsAndAnalytics(channelName) {
   if (!channelName) return;
   try {
@@ -4156,6 +4761,52 @@ async function deleteSelectedClip(idx) {
   }
 }
 
+function buildClipGroups(clips) {
+  const groups = new Map();
+  clips.forEach((c, idx) => {
+    const key = clipGroupKey(c);
+    if (!groups.has(key)) groups.set(key, { key, h: null, v: null, first: c });
+    const g = groups.get(key);
+    if (c.is_vertical) g.v = { clip: c, idx };
+    else g.h = { clip: c, idx };
+  });
+  const list = [...groups.values()];
+  for (const g of list) {
+    const base = (g.h || g.v).clip;
+    g.title = prettyClipTitle(base.name);
+    g.start = clipStartSec(base.name);
+    g.num = (String(base.name).match(/^(\d+)_/) || [])[1] || '';
+    g.hasSrt = Boolean(g.h?.clip.has_srt || g.v?.clip.has_srt);
+    g.mtime = Math.max(g.h?.clip.mtime || 0, g.v?.clip.mtime || 0);
+    g.sizeLabel = [g.h?.clip.size_mb, g.v?.clip.size_mb].filter(v => v != null).join(' + ');
+    g.blockStem = String(base.group || '').replace(/^cortes_/, '');
+  }
+  list.sort((a, b) => (a.blockStem === b.blockStem ? (Number(a.num) || 0) - (Number(b.num) || 0) : b.mtime - a.mtime));
+  return list;
+}
+
+function findClipMoment(g) {
+  const blocks = state.analyticsCache[state.selectedChannel] || [];
+  const block = blocks.find(b => b.stem === g.blockStem);
+  if (!block || g.start == null) return null;
+  let best = null;
+  for (const m of (block.momentos || [])) {
+    const d = Math.abs(Number(m.segundo || 0) - g.start);
+    if (d <= 3 && (!best || (m.clipped && !best.clipped) || d < best._d)) best = { ...m, _d: d };
+  }
+  return best;
+}
+
+function selectClipByPath(path) {
+  state.selectedClipPath = path;
+  renderClipsSectionOnly();
+}
+
+function setClipFilter(f) {
+  state.clipFilter = f;
+  renderClipsSectionOnly();
+}
+
 function renderClipsSectionOnly() {
   const container = document.getElementById('clipsStudioContainer');
   const chName = state.selectedChannel;
@@ -4163,47 +4814,100 @@ function renderClipsSectionOnly() {
 
   const clips = state.clipsCache[chName] || [];
   if (!clips.length) {
-    container.innerHTML = '<div class="empty-state">Nenhum corte MP4 encontrado ainda. Clique em "Gerar Cortes" ou "Cortar MP4s" em um lote.</div>';
+    container.innerHTML = `
+      <div class="section-card">
+        <div class="section-head"><span class="section-title">Biblioteca de cortes</span>
+          <div class="section-actions"><button class="btn btn-sm" onclick="openSubdir('${escapeHtml(chName)}','05_cortes_extraidos')">&#128194; Abrir pasta</button></div></div>
+        <div class="empty-state">Nenhum corte MP4 ainda. Use “Gerar cortes” ou “Cortar MP4s” em um lote pronto p/ edição.</div>
+      </div>`;
     return;
   }
 
-  let selectedIdx = clips.findIndex(c => c.path === state.selectedClipPath);
-  if (selectedIdx < 0) {
-    selectedIdx = 0;
-    state.selectedClipPath = clips[0].path;
+  const groups = buildClipGroups(clips);
+  let active = groups.find(g => g.h?.clip.path === state.selectedClipPath || g.v?.clip.path === state.selectedClipPath);
+  if (!active) {
+    active = groups[0];
+    state.selectedClipPath = (active.h || active.v).clip.path;
   }
-  const activeClip = clips[selectedIdx];
+  const cur = active.h?.clip.path === state.selectedClipPath ? active.h : (active.v?.clip.path === state.selectedClipPath ? active.v : (active.h || active.v));
+  const activeClip = cur.clip;
+  const isVert = Boolean(activeClip.is_vertical);
+  const mom = findClipMoment(active);
+  const mt = mom ? (MOMENT_TYPES[mom.tipo] || null) : null;
 
-  const listHtml = clips.map((c, idx) => `
-    <button type="button" class="clip-row ${idx === selectedIdx ? 'active' : ''}" onclick="selectClipByIdx(${idx})">
-      <div class="clip-row-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</div>
-      <div class="clip-row-meta">
-        <span class="badge ${c.is_vertical ? 'badge-purple' : 'badge-dim'}">${c.is_vertical ? '9:16 Vertical' : '16:9 Horizontal'}</span>
-        ${c.has_srt ? '<span class="badge badge-green">SRT</span>' : ''}
-        <span>${c.size_mb} MB</span>
-        <span>&bull; ${escapeHtml(c.group)}</span>
-      </div>
-    </button>
-  `).join('');
+  const f = state.clipFilter;
+  const filtered = groups.filter(g => f === 'all' || (f === 'v' && g.v) || (f === 'srt' && g.hasSrt));
+
+  const varBtn = (slot, label, icon) => slot
+    ? `<button class="var-btn ${slot.clip.path === activeClip.path ? 'on' : ''}" onclick="selectClipByIdx(${slot.idx})">${icon} ${label}</button>`
+    : `<span class="var-btn missing" title="Ainda não gerado">${icon} ${label}</span>`;
+
+  const listHtml = filtered.map(g => {
+    const main = (g.h || g.v).clip;
+    const isOn = g === active;
+    const thumbSrc = `${main.media_url}#t=${g.start != null ? 2 : 1}`;
+    return `
+      <button type="button" class="lib-item ${isOn ? 'on' : ''}" onclick="selectClipByIdx(${(g.h || g.v).idx})" title="${escapeHtml(main.name)}">
+        <span class="lib-thumb">
+          <video muted preload="metadata" src="${escapeHtml(thumbSrc)}"></video>
+          ${g.num ? `<span class="n">#${escapeHtml(g.num)}</span>` : ''}
+          ${g.start != null ? `<span class="t">${formatMmSs(g.start)}</span>` : ''}
+        </span>
+        <span class="lib-info">
+          <b>${escapeHtml(g.title)}</b>
+          <span class="lib-tags">
+            ${g.h ? '<span class="mini">16:9</span>' : ''}${g.v ? '<span class="mini v">9:16</span>' : ''}${g.hasSrt ? '<span class="mini s">SRT</span>' : ''}
+            <span>${escapeHtml(g.sizeLabel)} MB</span>
+          </span>
+        </span>
+      </button>`;
+  }).join('') || '<div class="empty-state">Nenhum clipe neste filtro.</div>';
 
   container.innerHTML = `
-    <div class="clips-studio-grid">
-      <div class="clip-list">${listHtml}</div>
-      <div class="clip-player-stage">
-        <video id="clipPreviewVideo" controls preload="metadata" crossorigin="anonymous" src="${escapeHtml(activeClip.media_url)}">
-          ${activeClip.has_srt ? `<track kind="subtitles" srclang="pt" label="Português" src="${escapeHtml(activeClip.vtt_url)}" default>` : ''}
-        </video>
-        <div class="clip-player-bar">
-          <div style="min-width:0;flex:1;">
-            <div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeClip.name)}</div>
-            <div style="font-size:11px;color:var(--text-dim);">${escapeHtml(activeClip.mtime_str)} &bull; ${activeClip.size_mb} MB</div>
+    <div class="clips-v2">
+      <div class="player-card">
+        <div class="player-stage ${isVert ? 'vert' : ''}">
+          <video id="clipPreviewVideo" controls preload="metadata" crossorigin="anonymous" src="${escapeHtml(activeClip.media_url)}">
+            ${activeClip.has_srt ? `<track kind="subtitles" srclang="pt" label="Português" src="${escapeHtml(activeClip.vtt_url)}" default>` : ''}
+          </video>
+        </div>
+        <div class="player-info">
+          <div>
+            <h3>${escapeHtml(active.title)}</h3>
+            <div class="player-meta">
+              <span>${escapeHtml(active.blockStem.replace(/^.*?_(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2}).*$/, 'Bloco $2:$3'))}</span>
+              ${active.start != null ? `<span>· aos ${formatMmSs(active.start)}</span>` : ''}
+              ${mom ? `<span>· score ${Math.round(Number(mom.score) || 0)}</span>` : ''}
+              ${mt ? `<span>· ${mt.icon} ${escapeHtml(mt.label)}</span>` : ''}
+              <span>· ${escapeHtml(activeClip.mtime_str)}</span>
+            </div>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${activeClip.has_srt ? `<button id="btnToggleSubs" type="button" class="btn btn-sm" onclick="toggleClipSubtitles()">${state.subtitlesOn ? 'Legenda SRT: ON' : 'Legenda SRT: OFF'}</button>` : ''}
-            ${!activeClip.is_vertical ? `<button type="button" class="btn btn-primary btn-sm" onclick="openVerticalStudioByIdx(${selectedIdx})">Vertical 9:16</button>` : ''}
-            <button type="button" class="btn btn-red btn-sm" onclick="deleteSelectedClip(${selectedIdx})">Excluir</button>
+          <div class="player-row">
+            ${varBtn(active.h, '16:9', '&#128421;')}
+            ${varBtn(active.v, '9:16', '&#128241;')}
+            <div class="right">
+              ${activeClip.has_srt ? `<button id="btnToggleSubs" type="button" class="btn btn-ghost btn-sm" onclick="toggleClipSubtitles()">${state.subtitlesOn ? 'Legenda: ON' : 'Legenda: OFF'}</button>` : ''}
+              <button type="button" class="icon-btn" title="Abrir pasta dos cortes" onclick="openSubdir('${escapeHtml(chName)}','05_cortes_extraidos')">&#128194;</button>
+              ${(!active.v && active.h) ? `<button type="button" class="btn btn-sm" onclick="openVerticalStudioByIdx(${active.h.idx})">&#128241; Converter p/ 9:16</button>` : ''}
+              <button type="button" class="btn btn-ghost btn-sm" style="color:#fca5a5;" onclick="deleteSelectedClip(${cur.idx})" title="Excluir esta versão do clipe">Excluir</button>
+            </div>
           </div>
         </div>
+      </div>
+      <div class="lib-card">
+        <div class="section-head" style="padding:12px 14px;border-bottom:1px solid var(--hairline);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="section-title">Biblioteca de cortes</span>
+          <span class="section-sub">${groups.length} clipe(s) · ${clips.length} arquivo(s)</span>
+          <div style="margin-left:auto;display:flex;gap:6px;align-items:center;">
+            <div class="seg-inline">
+              <button class="${f === 'all' ? 'on' : ''}" onclick="setClipFilter('all')">Todos</button>
+              <button class="${f === 'v' ? 'on' : ''}" onclick="setClipFilter('v')">9:16</button>
+              <button class="${f === 'srt' ? 'on' : ''}" onclick="setClipFilter('srt')">Com legenda</button>
+            </div>
+            <button class="icon-btn" title="Atualizar" onclick="loadClipsAndAnalytics('${escapeHtml(chName)}')">&#8635;</button>
+          </div>
+        </div>
+        <div class="lib-list">${listHtml}</div>
       </div>
     </div>
   `;
@@ -4219,9 +4923,24 @@ function onSelectAnalyticsBlock(stem) {
   renderAnalyticsSectionOnly();
 }
 
+function setMomentFilter(f) {
+  state.momentFilter = f;
+  renderAnalyticsSectionOnly();
+}
+
+function jumpToClipAt(stem, seg) {
+  const clips = state.clipsCache[state.selectedChannel] || [];
+  const groups = buildClipGroups(clips).filter(g => g.blockStem === stem && g.start != null);
+  const g = groups.find(x => Math.abs(x.start - seg) <= 3);
+  if (!g) return;
+  selectClipByPath((g.h || g.v).clip.path);
+  document.getElementById('clipsStudioContainer')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 function renderAnalyticsSectionOnly() {
   const selEl = document.getElementById('analyticsBlockSelect');
   const boxEl = document.getElementById('analyticsDashboardContainer');
+  const subEl = document.getElementById('analyticsBlockSub');
   const chName = state.selectedChannel;
   if (!boxEl || !chName) return;
 
@@ -4233,55 +4952,89 @@ function renderAnalyticsSectionOnly() {
   }
 
   if (!blocks.length) {
-    boxEl.innerHTML = '<div class="empty-state">Nenhuma análise automática salva ainda. Rode "Gerar Cortes" ou "Analisar com IA" para ver os gráficos de picos.</div>';
+    if (subEl) subEl.textContent = '';
+    boxEl.innerHTML = '<div class="empty-state">Nenhuma análise salva ainda. Use “Gerar cortes” ou “Analisar com IA” para ver os picos.</div>';
     return;
   }
 
-  let block = blocks.find(b => b.stem === state.selectedAnalyticsBlock) || blocks[0];
+  const block = blocks.find(b => b.stem === state.selectedAnalyticsBlock) || blocks[0];
   state.selectedAnalyticsBlock = block.stem;
   if (selEl) selEl.value = block.stem;
+  if (subEl) subEl.textContent = block.mtime_str ? `analisado em ${block.mtime_str}` : '';
 
   const momentos = block.momentos || [];
-  const momentosHtml = momentos.length
-    ? `<div style="display:flex;flex-direction:column;gap:5px;max-height:170px;overflow-y:auto;">
-        ${momentos.map(m => `
-          <div class="manual-marker-row" style="padding:6px 9px;${m.clipped ? 'border-color:rgba(249,115,22,0.55);background:rgba(249,115,22,0.08);' : ''}">
-            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-              <span class="badge ${m.clipped ? 'badge-yellow' : 'badge-purple'}">${formatMmSs(m.segundo)}</span>
-              <span class="badge badge-dim">${escapeHtml(m.tipo || 'pico')}</span>
-              ${m.clipped ? '<span class="badge" style="background:rgba(249,115,22,0.2);color:#fb923c;border:1px solid rgba(249,115,22,0.45);">Clipe gerado</span>' : ''}
-              <span style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(m.descricao || '')}">${escapeHtml(m.descricao || 'Momento detectado')}</span>
-            </div>
-            <span class="badge badge-green">${Math.round(Number(m.score) || 0)}/100</span>
-          </div>
-        `).join('')}
-      </div>`
-    : '<div class="section-sub">Nenhum pico acima do limiar neste bloco.</div>';
+  const nClipped = momentos.filter(m => m.clipped).length;
+
+  // Filtro + agrupamento de momentos repetidos em sequência
+  const mf = state.momentFilter;
+  const rows = [];
+  for (const m of momentos) {
+    const sc = Number(m.score) || 0;
+    if (mf === 'clip' && !m.clipped) continue;
+    if (mf === '90' && sc < 90) continue;
+    const desc = String(m.descricao || 'Momento detectado');
+    const norm = desc.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').trim();
+    const last = rows[rows.length - 1];
+    if (state.momentDedupe && last && !m.clipped && !last.clipped && last.tipo === m.tipo && norm &&
+        (last.norm === norm || last.norm.startsWith(norm) || norm.startsWith(last.norm))) {
+      last.rep++;
+      last.score = Math.max(last.score, sc);
+      continue;
+    }
+    rows.push({ ...m, score: sc, desc, norm, rep: 1 });
+  }
+
+  const momentosHtml = rows.length
+    ? rows.map(m => {
+        const t = MOMENT_TYPES[m.tipo] || { label: 'Momento', icon: '•', color: '#94a3b8' };
+        const col = m.score >= 90 ? '#4ade80' : m.score >= 75 ? '#facc15' : '#94a3b8';
+        return `
+          <div class="mom-row ${m.clipped ? 'clipped click' : ''}" ${m.clipped ? `onclick="jumpToClipAt('${escapeHtml(block.stem)}', ${Number(m.segundo) || 0})" title="Abrir o clipe gerado neste momento"` : `title="${escapeHtml(m.desc)}"`}>
+            <span class="tm">${formatMmSs(m.segundo)}</span>
+            <span class="mom-type" style="background:${t.color}1c;color:${t.color};" title="${escapeHtml(m.tipo || '')}">${t.icon} ${escapeHtml(t.label)}</span>
+            <span class="ds">${m.clipped ? '<span class="cl">&#9986; CLIPE</span>' : ''}${escapeHtml(m.desc)}${m.rep > 1 ? `<span class="rep">×${m.rep} seguidos</span>` : ''}</span>
+            <span class="mom-score">${Math.round(m.score)}<i><b style="width:${Math.min(100, m.score)}%;background:${col};"></b></i></span>
+          </div>`;
+      }).join('')
+    : '<div class="empty-line">Nenhum momento com esse filtro.</div>';
+
+  const kpi = (icon, label, val, color) => `
+    <div class="kpi-v2"><small>${icon} ${label}</small><b>${Math.round(Number(val) || 0)}</b><div class="bar"><i style="width:${Math.min(100, Number(val) || 0)}%;background:${color};"></i></div></div>`;
 
   boxEl.innerHTML = `
-    <div class="analytics-kpi-row">
-      <div class="analytics-kpi"><div class="analytics-kpi-label">Score Global</div><div class="analytics-kpi-val" style="color:var(--accent);">${Math.round(block.score)}</div></div>
-      <div class="analytics-kpi"><div class="analytics-kpi-label">Áudio RMS</div><div class="analytics-kpi-val" style="color:#38bdf8;">${Math.round(block.audio_score)}</div></div>
-      <div class="analytics-kpi"><div class="analytics-kpi-label">Fala / Keywords</div><div class="analytics-kpi-val" style="color:#a78bfa;">${Math.round(block.text_score)}</div></div>
-      <div class="analytics-kpi"><div class="analytics-kpi-label">Chat Twitch</div><div class="analytics-kpi-val" style="color:#facc15;">${Math.round(block.chat_score)}</div></div>
-      <div class="analytics-kpi"><div class="analytics-kpi-label">Visão / Cenas / OCR</div><div class="analytics-kpi-val" style="color:#4ade80;">${Math.round(block.visual_score || 0)}</div></div>
+    <div class="kpis-v2">
+      <div class="kpi-v2 main">
+        <div class="score-ring" style="--p:${Math.round(block.score)}"><span>${Math.round(block.score)}</span></div>
+        <div><b>Score do bloco</b><small>${momentos.length} momento(s) · ${nClipped} clipe(s)</small></div>
+      </div>
+      ${kpi('&#128266;', 'Áudio', block.audio_score, '#38bdf8')}
+      ${kpi('&#128172;', 'Fala', block.text_score, '#a78bfa')}
+      ${kpi('&#128293;', 'Chat', block.chat_score, '#facc15')}
+      ${kpi('&#128065;', 'Visual', block.visual_score, '#4ade80')}
+      ${kpi('&#10024;', 'IA', block.ai_score, '#f472b6')}
     </div>
-    <div class="timeline-chart-wrap">
+    <div class="analytics-chart-v2">
       <canvas id="emotionChartCanvas"></canvas>
       <div id="emotionChartTooltip" class="chart-tooltip"></div>
       <div class="chart-legend">
         <span><span class="chart-dot" style="background:#38bdf8;"></span>Áudio</span>
-        <span><span class="chart-dot" style="background:#a78bfa;"></span>Transcrição</span>
+        <span><span class="chart-dot" style="background:#a78bfa;"></span>Fala</span>
         <span><span class="chart-dot" style="background:#facc15;"></span>Chat</span>
-        <span><span class="chart-dot" style="background:#4ade80;"></span>Cenas / OCR / Visão</span>
+        <span><span class="chart-dot" style="background:#4ade80;"></span>Visual</span>
         <span><span class="chart-dot" style="background:#f97316;"></span>Clipe gerado</span>
-        <span style="margin-left:auto;color:var(--text-dim);">Passe o mouse no gráfico para ver os detalhes</span>
+        <span style="margin-left:auto;color:var(--text-dim);">Passe o mouse no gráfico para ver detalhes</span>
       </div>
     </div>
-    <div>
-      <div style="font-size:12px;font-weight:600;margin-bottom:6px;">Momentos Detectados (${momentos.length})</div>
-      ${momentosHtml}
+    <div class="mom-head">
+      <h4>Momentos detectados</h4>
+      <div class="seg-inline">
+        <button class="${mf === 'all' ? 'on' : ''}" onclick="setMomentFilter('all')">Todos</button>
+        <button class="${mf === 'clip' ? 'on' : ''}" onclick="setMomentFilter('clip')">Viraram clipe</button>
+        <button class="${mf === '90' ? 'on' : ''}" onclick="setMomentFilter('90')">Score ≥ 90</button>
+      </div>
+      <label><input type="checkbox" ${state.momentDedupe ? 'checked' : ''} onchange="state.momentDedupe = this.checked; renderAnalyticsSectionOnly();"> Agrupar repetidos</label>
     </div>
+    <div class="mom-list">${momentosHtml}</div>
   `;
 
   drawEmotionChart(block);
