@@ -3344,6 +3344,16 @@ def main(argv: list[str] | None = None) -> int:
     AUTO_TRANSCRIBE.start()
     AUTO_CLIP.start()
 
+    def _ffmpeg_stable_check() -> None:
+        try:
+            from env_manager import maybe_upgrade_ffmpeg_to_stable
+
+            maybe_upgrade_ffmpeg_to_stable(on_progress=lambda m: append_log("ENV", m))
+        except Exception as exc:
+            append_log("ENV", f"Aviso ao verificar build do FFmpeg: {exc}")
+
+    threading.Thread(target=_ffmpeg_stable_check, daemon=True, name="ffmpeg-stable-check").start()
+
     if not args.tray_only and (args.open_app or IS_FROZEN):
         threading.Thread(
             target=_launch_edge_and_watch,

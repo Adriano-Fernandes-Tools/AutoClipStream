@@ -4094,6 +4094,25 @@ async function exportTimelineLote(chName, loteId, format) {
 // MINI PLAYER DE CLIPES & DASHBOARD DE PICOS DE EMOCAO
 // ============================================================================
 
+// Rótulos legíveis para os tipos internos de momento (audio_peak, text_peak, ...).
+const MOMENT_TYPES = {
+  audio_peak:   { label: 'Pico de áudio',     icon: '🔊', color: '#38bdf8' },
+  text_peak:    { label: 'Fala marcante',     icon: '💬', color: '#a78bfa' },
+  chat_peak:    { label: 'Chat agitado',      icon: '🔥', color: '#facc15' },
+  ai:           { label: 'Sugestão da IA',    icon: '✨', color: '#f472b6' },
+  scene_change: { label: 'Mudança de cena',   icon: '🎬', color: '#4ade80' },
+  ocr_screen:   { label: 'Texto na tela',     icon: '🔤', color: '#4ade80' },
+  vision_ai:    { label: 'Destaque visual',   icon: '👁', color: '#4ade80' },
+  corte_forte:  { label: 'Corte forte',       icon: '⚡', color: '#fb923c' },
+  destaque:     { label: 'Destaque',          icon: '⭐', color: '#fbbf24' },
+  manual:       { label: 'Marcador manual',   icon: '📍', color: '#e2e8f0' },
+};
+
+function momentTypeBadge(tipo) {
+  const t = MOMENT_TYPES[tipo] || { label: 'Momento', icon: '•', color: '#94a3b8' };
+  return `<span class="badge" title="${escapeHtml(tipo || '')}" style="background:${t.color}1f;color:${t.color};border:1px solid ${t.color}55;white-space:nowrap;">${t.icon} ${escapeHtml(t.label)}</span>`;
+}
+
 async function loadClipsAndAnalytics(channelName) {
   if (!channelName) return;
   try {
@@ -4248,7 +4267,7 @@ function renderAnalyticsSectionOnly() {
           <div class="manual-marker-row" style="padding:6px 9px;${m.clipped ? 'border-color:rgba(249,115,22,0.55);background:rgba(249,115,22,0.08);' : ''}">
             <div style="display:flex;align-items:center;gap:8px;min-width:0;">
               <span class="badge ${m.clipped ? 'badge-yellow' : 'badge-purple'}">${formatMmSs(m.segundo)}</span>
-              <span class="badge badge-dim">${escapeHtml(m.tipo || 'pico')}</span>
+              ${momentTypeBadge(m.tipo)}
               ${m.clipped ? '<span class="badge" style="background:rgba(249,115,22,0.2);color:#fb923c;border:1px solid rgba(249,115,22,0.45);">Clipe gerado</span>' : ''}
               <span style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(m.descricao || '')}">${escapeHtml(m.descricao || 'Momento detectado')}</span>
             </div>

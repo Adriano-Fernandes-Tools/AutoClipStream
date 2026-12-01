@@ -24,6 +24,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Lembra, durante o processo, que o NVENC falhou para não tentar (e logar) de novo a cada clipe.
+_NVENC_FAILED = False
+
 # Ensure script directory is available in module search path
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
@@ -126,15 +129,24 @@ def _cortar_trecho(
             creationflags=SUBPROCESS_FLAGS,
         )
 
-    if encoder in ("auto", "nvenc"):
+    global _NVENC_FAILED
+    if encoder == "nvenc" or (encoder == "auto" and not _NVENC_FAILED):
         res = _run_encode("nvenc")
         if res.returncode == 0:
             return
         if encoder == "nvenc":
             raise RuntimeError(f"Falha no h264_nvenc: {res.stderr.strip()}")
+        _NVENC_FAILED = True
+        err = res.stderr.strip()
+        dica = (
+            " Atualize o driver NVIDIA ou reinstale o FFmpeg pelo app (build estável)."
+            if "nvenc api version" in err.lower()
+            else ""
+        )
         logger.warning(
-            "h264_nvenc indisponível (%s). Usando libx264...",
-            res.stderr.strip()[:120],
+            "GPU (h264_nvenc) indisponível: %s.%s Os próximos cortes usarão CPU (libx264).",
+            err[:160],
+            dica,
             extra={"channel": channel},
         )
 
