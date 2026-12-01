@@ -84,6 +84,11 @@ BIN_DIR: Path = DATA_ROOT / "bin"
 MODELS_DIR: Path = DATA_ROOT / "models"
 CANAIS_CONFIG_FILE: Path = DATA_ROOT / "canais.json"
 
+# Modelos públicos (faster-whisper) não exigem HF_TOKEN: silencia o aviso
+# "You are sending unauthenticated requests to the HF Hub" e a telemetria.
+os.environ.setdefault("HF_HUB_VERBOSITY", "error")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
 if IS_FROZEN:
     _hf_cache = MODELS_DIR / "huggingface"
     _hf_cache.mkdir(parents=True, exist_ok=True)
