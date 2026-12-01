@@ -2174,8 +2174,10 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                             break
                         transcript_json = _resolve_transcript_json(mkv_path, pre_dir)
 
+                    ai_mode = str(ch_config.get("ai_backend", "desabilitado")).strip().lower()
+                    ai_tag = f" + IA ({ai_mode})" if ai_mode in ("llamacpp", "api", "local", "local_custom") else ""
                     if transcript_json is not None:
-                        append_log("AUTO-CLIP", f"Analisando com Whisper + áudio + chat/cenas: {mkv_path.name}...", channel=channel)
+                        append_log("AUTO-CLIP", f"Analisando com Whisper + áudio + chat/cenas{ai_tag}: {mkv_path.name}...", channel=channel)
                     else:
                         append_log("AUTO-CLIP", f"Analisando sem transcrição (áudio + chat/cenas): {mkv_path.name}...", channel=channel)
 
@@ -2189,7 +2191,17 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                     save_auto_markers(channel, mkv_path.stem, analysis)
                     score = float(analysis.get("score", 0.0))
                     momentos = analysis.get("momentos", [])
-                    append_log("AUTO-CLIP", f"[{channel}] {mkv_path.name}: Score {score:.0f}/100 | {len(momentos)} momentos", channel=channel)
+                    a_sc = analysis.get("audio_score")
+                    t_sc = analysis.get("text_score")
+                    ai_sc = analysis.get("ai_score")
+                    score_parts = [
+                        f"áudio {a_sc:.0f}" if isinstance(a_sc, (int, float)) else None,
+                        f"texto {t_sc:.0f}" if isinstance(t_sc, (int, float)) else None,
+                        f"IA {ai_sc}" if ai_sc is not None else None,
+                    ]
+                    detail_txt = " | ".join(p for p in score_parts if p)
+                    detail_suffix = f" ({detail_txt})" if detail_txt else ""
+                    append_log("AUTO-CLIP", f"[{channel}] {mkv_path.name}: Score {score:.0f}/100{detail_suffix} | {len(momentos)} momentos", channel=channel)
 
                     if cancel_ev.is_set():
                         break
