@@ -179,6 +179,61 @@ FFPROBE_BIN = _resolve_binary("ffprobe")
 SUBPROCESS_FLAGS: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
+# ------------------------------------------------------------------------------
+# Cancelamento cooperativo de tarefas (Gerar cortes etc.)
+# ------------------------------------------------------------------------------
+class TaskCancelled(BaseException):
+    """Tarefa cancelada pelo usuário.
+
+    Herda de BaseException de propósito: os vários ``except Exception`` dos
+    plugins/análises não podem engolir o cancelamento.
+    """
+
+
+_CANCEL_LOCAL = threading.local()
+
+
+def set_thread_cancel_event(ev: "threading.Event | None") -> None:
+    """Associa um Event de cancelamento à thread atual (None remove)."""
+    _CANCEL_LOCAL.event = ev
+
+
+def is_cancel_requested() -> bool:
+    ev = getattr(_CANCEL_LOCAL, "event", None)
+    return bool(ev is not None and ev.is_set())
+
+
+def check_cancelled() -> None:
+    """Levanta TaskCancelled se a tarefa da thread atual foi cancelada."""
+    if is_cancel_requested():
+        raise TaskCancelled()
+
+
+def run_cancellable(cmd: list[str], *, timeout: float | None = None, **kwargs: Any) -> subprocess.CompletedProcess:
+    """Equivalente a subprocess.run(capture_output=True) que mata o processo ao cancelar.
+
+    Sem Event de cancelamento na thread, comporta-se como subprocess.run.
+    """
+    check_cancelled()
+    kwargs.setdefault("creationflags", SUBPROCESS_FLAGS)
+    kwargs.pop("capture_output", None)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+    deadline = (time.monotonic() + timeout) if timeout else None
+    while True:
+        try:
+            out, err = proc.communicate(timeout=0.5)
+            return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            if is_cancel_requested():
+                proc.kill()
+                proc.communicate()
+                raise TaskCancelled()
+            if deadline is not None and time.monotonic() > deadline:
+                proc.kill()
+                out, err = proc.communicate()
+                raise subprocess.TimeoutExpired(cmd, timeout, output=out, stderr=err)
+
+
 def refresh_ffmpeg_paths() -> tuple[str, str]:
     """Re-resolves ffmpeg/ffprobe paths after runtime installation and adds to PATH."""
     global FFMPEG_BIN, FFPROBE_BIN
@@ -210,15 +265,46 @@ def get_ffprobe_bin() -> str:
 # ESTRUTURA DE PASTAS POR CANAL
 # ==============================================================================
 
-CHANNEL_SUBDIRS: tuple[str, ...] = (
-    "01_gravando",
-    "02_para_processar",
-    "03_em_processamento",
-    "04_para_edicao",
-    "05_cortes_extraidos",
-    "06_arquivo_descartados",
-    "_historico_lotes",
-)
+# Chave interna (usada no código e na API) -> pasta real dentro de canais/<canal>/.
+# As chaves mantêm os nomes antigos para não quebrar a interface; as pastas seguem a tela:
+#   gravando/  gravacoes/  prontos_para_edicao/  cortes/  descartados/  _sistema/ (interno, oculta)
+SISTEMA_DIRNAME = "_sistema"
+CHANNEL_LAYOUT: dict[str, str] = {
+    "01_gravando": "gravando",
+    "02_para_processar": "gravacoes",
+    "03_em_processamento": f"{SISTEMA_DIRNAME}/preparando",
+    "04_para_edicao": "prontos_para_edicao",
+    "05_cortes_extraidos": "cortes",
+    "06_arquivo_descartados": "descartados",
+    "_historico_lotes": f"{SISTEMA_DIRNAME}/historico",
+    "cache": f"{SISTEMA_DIRNAME}/cache",
+    "transcricoes": f"{SISTEMA_DIRNAME}/transcricoes",
+}
+CHANNEL_SUBDIRS: tuple[str, ...] = tuple(CHANNEL_LAYOUT)
+CHANNEL_LAYOUT_VERSION = 2
+_LEGACY_LAYOUT: dict[str, str] = {
+    "01_gravando": "01_gravando",
+    "02_para_processar": "02_para_processar",
+    "03_em_processamento": "03_em_processamento",
+    "04_para_edicao": "04_para_edicao",
+    "05_cortes_extraidos": "05_cortes_extraidos",
+    "06_arquivo_descartados": "06_arquivo_descartados",
+    "_historico_lotes": "_historico_lotes",
+    "cache": "_cache_frames",
+}
+
+
+def channel_subdir(channel_root: Path, key: str) -> Path:
+    """Pasta real de uma etapa do canal a partir da chave interna (ex.: '02_para_processar')."""
+    return Path(channel_root) / CHANNEL_LAYOUT.get(key, key)
+
+
+def resolve_channel_subpath(channel_root: Path, rel: str) -> Path:
+    """Traduz 'chave/resto' (ex.: '04_para_edicao/<lote>') para o caminho real."""
+    rel = str(rel or "").replace("\\", "/").strip("/")
+    head, _, tail = rel.partition("/")
+    base = channel_subdir(channel_root, head) if head in CHANNEL_LAYOUT else Path(channel_root) / head
+    return base / tail if tail else base
 
 # ==============================================================================
 # GRAVAÇÃO E ARQUIVOS
@@ -228,7 +314,7 @@ DEFAULT_SEGMENT_MINUTES = 10
 DEFAULT_QUALITY = "best"
 DEFAULT_RECONNECT_SECONDS = 30
 DEFAULT_TRANSCRIPTION_MODE = "manual"
-PRE_TRANSCRICOES_DIRNAME = "_pre_transcricoes"
+PRE_TRANSCRICOES_DIRNAME = "_pre_transcricoes"  # layout antigo (dentro de 02_para_processar)
 VIDEO_EXTENSIONS: tuple[str, ...] = (".mkv", ".mp4", ".ts", ".mov")
 
 # ==============================================================================
@@ -351,20 +437,25 @@ def ensure_channel_structure(channel_name: str) -> dict[str, Path]:
     safe_name = sanitize_channel_name(channel_name)
     channel_root = get_canais_dir() / safe_name
     channel_root.mkdir(parents=True, exist_ok=True)
+    # Reorganiza pastas no layout antigo (01_gravando, 02_para_processar...) antes de criar as novas.
+    migrate_channel_layout(channel_root)
 
+    sistema = channel_root / SISTEMA_DIRNAME
     paths: dict[str, Path] = {
         "name": Path(safe_name),
         "root": channel_root,
-        "estado_live": channel_root / "estado_live.md",
-        "ultimo_contexto": channel_root / "_ultimo_contexto.json",
-        "registro_gravacoes": channel_root / "registro_gravacoes.jsonl",
-        "marcadores_manuais": channel_root / "marcadores_manuais.json",
+        "sistema": sistema,
+        "estado_live": sistema / "estado_live.md",
+        "ultimo_contexto": sistema / "ultimo_contexto.json",
+        "registro_gravacoes": sistema / "registro_gravacoes.jsonl",
+        "marcadores_manuais": sistema / "marcadores_manuais.json",
     }
 
-    for subdir in CHANNEL_SUBDIRS:
-        dir_path = channel_root / subdir
+    for key in CHANNEL_SUBDIRS:
+        dir_path = channel_subdir(channel_root, key)
         dir_path.mkdir(parents=True, exist_ok=True)
-        paths[subdir] = dir_path
+        paths[key] = dir_path
+    _hide_folder(sistema)
 
     if not paths["estado_live"].exists():
         paths["estado_live"].write_text(
@@ -373,6 +464,333 @@ def ensure_channel_structure(channel_name: str) -> dict[str, Path]:
         )
 
     return paths
+
+
+def pre_transcription_paths(channel_name_or_root: str | Path, stem: str) -> tuple[Path, Path]:
+    """(json, srt) da transcrição de um bloco ainda em gravacoes/.
+
+    O .json (segmentos do Whisper, uso interno) fica em _sistema/transcricoes/ e o .srt
+    fica ao lado do vídeo em gravacoes/, para o usuário encontrar fácil.
+    """
+    root = Path(channel_name_or_root)
+    if not root.is_absolute():
+        root = get_canais_dir() / sanitize_channel_name(str(channel_name_or_root))
+    stem = Path(stem).stem
+    return (
+        channel_subdir(root, "transcricoes") / f"{stem}.json",
+        channel_subdir(root, "02_para_processar") / f"{stem}.srt",
+    )
+
+
+def channel_root_of(path: Path) -> Path | None:
+    """Pasta raiz do canal (canais/<canal>) que contém o caminho, ou None."""
+    try:
+        base = get_canais_dir().resolve()
+        rel = Path(path).resolve().relative_to(base)
+    except (ValueError, OSError):
+        return None
+    return base / rel.parts[0] if rel.parts else None
+
+
+def _hide_folder(path: Path) -> None:
+    """Marca a pasta como oculta no Windows (o app continua usando normalmente)."""
+    if os.name != "nt" or not path.exists():
+        return
+    try:
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        attrs = k32.GetFileAttributesW(str(path))
+        if attrs != -1 and not attrs & 0x2:
+            k32.SetFileAttributesW(str(path), attrs | 0x2)
+    except Exception:
+        pass
+
+
+_LAYOUT_LOCK = threading.RLock()
+_LAYOUT_CHECKED: set[str] = set()
+_LAYOUT_MESSAGES: list[tuple[str, str]] = []
+_LEGACY_ROOT_FILES: dict[str, str] = {
+    "estado_live.md": "estado_live.md",
+    "_ultimo_contexto.json": "ultimo_contexto.json",
+    "registro_gravacoes.jsonl": "registro_gravacoes.jsonl",
+    "marcadores_manuais.json": "marcadores_manuais.json",
+}
+
+
+def _merge_move(src: Path, dst: Path, root: Path, msgs: list[str]) -> None:
+    """Move src -> dst sem nunca sobrescrever: pastas são mescladas item a item.
+
+    Usa só rename (tudo fica no mesmo disco, instantâneo). Arquivo aberto ou com nome
+    repetido no destino continua no lugar antigo e vira aviso.
+    """
+    if not src.exists():
+        return
+    if not dst.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            src.rename(dst)
+            return
+        except OSError as exc:
+            if not src.is_dir():
+                msgs.append(f"[AVISO] Não foi possível mover {src.relative_to(root)}: {exc}")
+                return
+            dst.mkdir(parents=True, exist_ok=True)
+    if src.is_dir() and dst.is_dir():
+        for child in list(src.iterdir()):
+            _merge_move(child, dst / child.name, root, msgs)
+        try:
+            src.rmdir()
+        except OSError:
+            pass
+        return
+    try:
+        same = src.is_file() and dst.is_file() and src.read_bytes() == dst.read_bytes() if src.stat().st_size < 50_000_000 else False
+    except OSError:
+        same = False
+    if same:
+        try:
+            src.unlink()
+        except OSError:
+            pass
+        return
+    msgs.append(
+        f"[AVISO] {dst.relative_to(root)} já existe; a versão antiga ficou em {src.relative_to(root)}."
+    )
+
+
+def _fix_moved_paths(folder: Path, replacements: list[tuple[str, str]]) -> int:
+    """Atualiza caminhos dentro de XML/EDL/CapCut/resumos que apontavam para as pastas antigas."""
+    fixed = 0
+    if not folder.is_dir():
+        return 0
+    for f in folder.rglob("*"):
+        if not f.is_file() or f.suffix.lower() not in (".xml", ".edl", ".json", ".md", ".txt"):
+            continue
+        try:
+            if f.stat().st_size > 30_000_000:
+                continue
+            raw = f.read_bytes()
+            text = raw.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        new = text
+        for old, rep in replacements:
+            new = new.replace(old, rep)
+        if new != text:
+            try:
+                f.write_bytes(new.encode("utf-8"))
+                fixed += 1
+            except OSError:
+                pass
+    return fixed
+
+
+def migrate_channel_layout(channel_root: Path) -> list[str]:
+    """Converte canais/<canal>/ do layout antigo (01_gravando ... 06_arquivo_descartados)
+    para o novo (gravando, gravacoes, prontos_para_edicao, cortes, descartados, _sistema).
+
+    Roda uma vez por canal por execução; é idempotente e nunca sobrescreve arquivos.
+    """
+    channel_root = Path(channel_root)
+    key = str(channel_root).lower()
+    with _LAYOUT_LOCK:
+        if key in _LAYOUT_CHECKED:
+            return []
+        _LAYOUT_CHECKED.add(key)
+        legacy = [channel_root / d for d in _LEGACY_LAYOUT.values()] + [
+            channel_root / f for f in _LEGACY_ROOT_FILES
+        ]
+        if not any(p.exists() for p in legacy):
+            return []
+
+        msgs: list[str] = []
+        sistema = channel_root / SISTEMA_DIRNAME
+        sistema.mkdir(parents=True, exist_ok=True)
+        fila_old = channel_root / "02_para_processar"
+
+        # Transcrições da fila: .srt vai para o lado do vídeo, .json para _sistema/transcricoes.
+        pre_old = fila_old / PRE_TRANSCRICOES_DIRNAME
+        if pre_old.is_dir():
+            for f in list(pre_old.iterdir()):
+                if f.suffix.lower() == ".srt":
+                    dest = fila_old / f.name
+                else:
+                    dest = channel_subdir(channel_root, "transcricoes") / f.name
+                _merge_move(f, dest, channel_root, msgs)
+            try:
+                pre_old.rmdir()
+            except OSError:
+                pass
+        _merge_move(fila_old / "_cache_frames", channel_subdir(channel_root, "cache"), channel_root, msgs)
+
+        moved_dirs = 0
+        for k, old_name in _LEGACY_LAYOUT.items():
+            src = channel_root / old_name
+            if src.exists():
+                _merge_move(src, channel_subdir(channel_root, k), channel_root, msgs)
+                moved_dirs += 1
+        for old_name, new_name in _LEGACY_ROOT_FILES.items():
+            _merge_move(channel_root / old_name, sistema / new_name, channel_root, msgs)
+
+        # Chat de blocos que já viraram timeline ficava esquecido na fila: leva para junto do vídeo.
+        fila_new = channel_subdir(channel_root, "02_para_processar")
+        edicao_new = channel_subdir(channel_root, "04_para_edicao")
+        for chat in sorted(fila_new.glob("*.chat.jsonl")) if fila_new.is_dir() else []:
+            stem = chat.name[: -len(".chat.jsonl")]
+            if any((fila_new / f"{stem}{ext}").exists() for ext in VIDEO_EXTENSIONS):
+                continue
+            homes = [v.parent for ext in VIDEO_EXTENSIONS for v in edicao_new.glob(f"*/{stem}{ext}")] if edicao_new.is_dir() else []
+            # Sem vídeo em lugar nenhum (bloco já arquivado/apagado): guarda no histórico.
+            target = homes[0] if homes else channel_subdir(channel_root, "_historico_lotes") / "chat_sem_video"
+            _merge_move(chat, target / chat.name, channel_root, msgs)
+
+        # XMLs/EDLs/CapCut já gerados apontam para 04_para_edicao/: corrige para o novo caminho.
+        fixed = _fix_moved_paths(
+            channel_subdir(channel_root, "04_para_edicao"),
+            [("04_para_edicao", "prontos_para_edicao")],
+        )
+        try:
+            (sistema / "layout.json").write_text(
+                json.dumps(
+                    {"versao": CHANNEL_LAYOUT_VERSION, "migrado_em": time.strftime("%Y-%m-%dT%H:%M:%S")},
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+        summary = f"Pastas reorganizadas para o novo layout ({moved_dirs} pasta(s)"
+        summary += f", {fixed} arquivo(s) de timeline atualizados)." if fixed else ")."
+        msgs.insert(0, summary)
+        for m in msgs:
+            _LAYOUT_MESSAGES.append((channel_root.name, m))
+        _hide_folder(sistema)
+        return msgs
+
+
+def pop_layout_migration_messages() -> list[tuple[str, str]]:
+    """Mensagens (canal, texto) das migrações de pastas feitas nesta execução."""
+    with _LAYOUT_LOCK:
+        out = list(_LAYOUT_MESSAGES)
+        _LAYOUT_MESSAGES.clear()
+        return out
+
+
+# ------------------------------------------------------------------------------
+# Pasta de cortes de cada bloco: cortes/<bloco>/
+#   - clipes .mp4/.srt (manuais, automáticos e "Clipar momento")
+#   - analise.json (momentos/scores usados no Clipes & Analytics)
+# Apagar a pasta do bloco apaga também a análise.
+# ------------------------------------------------------------------------------
+BLOCK_ANALYSIS_FILENAME = "analise.json"
+_LEGACY_CLIP_PREFIXES = ("cortes_", "auto_")
+_LEGACY_MARKERS_DIRNAME = "marcadores_automaticos"
+
+
+def channel_clips_roots(channel_name: str) -> list[Path]:
+    """Pastas onde ficam as pastas de cortes por bloco (05_cortes_extraidos + saída personalizada)."""
+    safe = sanitize_channel_name(channel_name)
+    roots = [ensure_channel_structure(safe)["05_cortes_extraidos"]]
+    custom = _custom_output_dir(safe)
+    if custom is not None:
+        roots.append(custom)
+    return roots
+
+
+def _custom_output_dir(safe_channel: str) -> Path | None:
+    try:
+        cfg = load_channels_config()
+    except Exception:
+        return None
+    entry = next((c for c in cfg.get("canais", []) if sanitize_channel_name(str(c.get("nome") or "")) == safe_channel), {})
+    raw = str(entry.get("output_dir") or cfg.get("padroes", {}).get("output_dir") or "").strip()
+    return (Path(raw) / safe_channel) if raw else None
+
+
+def block_clips_dir(channel_name: str, block_stem: str) -> Path:
+    """Pasta onde os clipes e a análise de um bloco são salvos (não cria)."""
+    return channel_clips_roots(channel_name)[-1] / Path(block_stem).stem
+
+
+def block_analysis_path(channel_name: str, block_stem: str) -> Path:
+    """Onde a análise do bloco deve ser gravada."""
+    return block_clips_dir(channel_name, block_stem) / BLOCK_ANALYSIS_FILENAME
+
+
+def find_block_analysis(channel_name: str, block_stem: str) -> Path | None:
+    """Análise existente do bloco (local novo ou marcadores_automaticos/ antigo)."""
+    stem = Path(block_stem).stem
+    for root in channel_clips_roots(channel_name):
+        cand = root / stem / BLOCK_ANALYSIS_FILENAME
+        if cand.is_file():
+            return cand
+    legacy = ensure_channel_structure(channel_name)["root"] / _LEGACY_MARKERS_DIRNAME / f"{stem}.json"
+    return legacy if legacy.is_file() else None
+
+
+def block_clip_dirs_for_stem(channel_name: str, block_stem: str) -> list[Path]:
+    """Todas as pastas que podem ter clipes do bloco (atual + nomes antigos cortes_/auto_)."""
+    stem = Path(block_stem).stem
+    names = [stem] + [p + stem for p in _LEGACY_CLIP_PREFIXES]
+    return [root / n for root in channel_clips_roots(channel_name) for n in names]
+
+
+def migrate_clip_layout(channel_name: str) -> list[str]:
+    """Converte o layout antigo para 05_cortes_extraidos/<bloco>/ (+ analise.json).
+
+    - cortes_<bloco>/ e auto_<bloco>/ -> <bloco>/ (arquivos com mesmo nome não são sobrescritos)
+    - marcadores_automaticos/<bloco>.json -> 05_cortes_extraidos/<bloco>/analise.json
+    Retorna mensagens do que foi movido.
+    """
+    msgs: list[str] = []
+    paths = ensure_channel_structure(channel_name)
+    cortes = paths["05_cortes_extraidos"]
+    for old in sorted(cortes.iterdir()) if cortes.exists() else []:
+        prefix = next((p for p in _LEGACY_CLIP_PREFIXES if old.name.startswith(p)), None)
+        if not old.is_dir() or prefix is None:
+            continue
+        target = cortes / old.name[len(prefix):]
+        target.mkdir(parents=True, exist_ok=True)
+        moved = 0
+        files = list(old.iterdir())
+        # Mesmo clipe nas duas pastas antigas: mantém os dois, prefixando a origem em
+        # todo o grupo (.mp4 + .srt + .meta.json) para continuarem pareados.
+        clash = {f.name.split(".", 1)[0] for f in files if (target / f.name).exists()}
+        for f in files:
+            base = f.name.split(".", 1)[0]
+            dest = target / (f"{prefix}{f.name}" if base in clash else f.name)
+            if dest.exists():
+                continue
+            try:
+                shutil.move(str(f), str(dest))
+                moved += 1
+            except OSError:
+                pass
+        try:
+            old.rmdir()  # só remove se ficou vazia
+        except OSError:
+            pass
+        if moved:
+            msgs.append(f"{old.name} -> {target.name} ({moved} arquivo(s))")
+
+    legacy_dir = paths["root"] / _LEGACY_MARKERS_DIRNAME
+    if legacy_dir.is_dir():
+        for jf in sorted(legacy_dir.glob("*.json")):
+            dest = cortes / jf.stem / BLOCK_ANALYSIS_FILENAME
+            if dest.exists():
+                continue
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(jf), str(dest))
+                msgs.append(f"análise {jf.stem} -> {jf.stem}/{BLOCK_ANALYSIS_FILENAME}")
+            except OSError:
+                pass
+        try:
+            legacy_dir.rmdir()
+        except OSError:
+            pass
+    return msgs
 
 
 def load_channels_config(config_path: Path | None = None) -> dict[str, Any]:
@@ -585,8 +1003,7 @@ def build_module_command(module_name: str, *args: str) -> list[str]:
 
 def load_manual_markers(channel_name: str) -> list[dict[str, Any]]:
     """Lê a lista de marcadores manuais ao vivo do canal (retorna [] se não existir)."""
-    safe_name = sanitize_channel_name(channel_name)
-    path = get_canais_dir() / safe_name / "marcadores_manuais.json"
+    path = ensure_channel_structure(channel_name)["marcadores_manuais"]
     if not path.exists():
         return []
     try:

@@ -10,6 +10,7 @@ modelo real exportado pelo Premiere Pro, estendido para:
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from fractions import Fraction
 from pathlib import Path
@@ -412,6 +413,77 @@ def gerar_xml_sequencia(
     destino_xml.parent.mkdir(parents=True, exist_ok=True)
     destino_xml.write_text(xml_str, encoding="utf-8")
     return destino_xml, total_marcadores
+
+
+_SRT_TIME_RE = re.compile(
+    r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})"
+)
+
+
+def _ler_srt(srt_path: Path) -> list[tuple[float, float, str]]:
+    try:
+        content = srt_path.read_text(encoding="utf-8-sig", errors="ignore")
+    except OSError:
+        return []
+    out: list[tuple[float, float, str]] = []
+    for block in re.split(r"\r?\n\s*\r?\n", content.strip()):
+        lines = [ln.rstrip() for ln in block.splitlines() if ln.strip()]
+        for i, line in enumerate(lines):
+            m = _SRT_TIME_RE.search(line)
+            if not m:
+                continue
+            g = m.groups()
+            ini = int(g[0]) * 3600 + int(g[1]) * 60 + int(g[2]) + int(g[3].ljust(3, "0")) / 1000.0
+            fim = int(g[4]) * 3600 + int(g[5]) * 60 + int(g[6]) + int(g[7].ljust(3, "0")) / 1000.0
+            texto = "\n".join(lines[i + 1:]).strip()
+            if texto and fim > ini:
+                out.append((ini, fim, texto))
+            break
+    return out
+
+
+def _fmt_srt_time(seg: float) -> str:
+    ms_total = max(0, int(round(seg * 1000)))
+    h, rest = divmod(ms_total, 3_600_000)
+    m, rest = divmod(rest, 60_000)
+    s, ms = divmod(rest, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def gerar_srt_timeline(
+    itens: list[dict[str, Any]],
+    destino_srt: Path,
+    srt_por_video: dict[str, Path] | None = None,
+) -> tuple[Path, int]:
+    """Junta as legendas dos blocos numa única .srt alinhada à sequência do XML.
+
+    Usa o mesmo arredondamento de quadros de `gerar_xml_sequencia`, então cada bloco
+    começa exatamente onde o clipe dele começa na timeline.
+    Retorna (destino_srt, total_de_legendas).
+    """
+    if not itens:
+        raise ValueError("Lista de vídeos vazia ao gerar a legenda da timeline.")
+    seq_fps: Fraction | None = None
+    cursor = 0
+    linhas: list[str] = []
+    n = 0
+    for item in itens:
+        video_path = Path(item["video"])
+        info = probe_video(video_path)
+        if seq_fps is None:
+            seq_fps = info["fps"]
+        offset = float(cursor / seq_fps)
+        duracao = float(info["duration"])
+        srt = (srt_por_video or {}).get(video_path.name) or video_path.with_suffix(".srt")
+        for ini, fim, texto in _ler_srt(srt):
+            if ini >= duracao:
+                continue
+            n += 1
+            linhas.append(f"{n}\n{_fmt_srt_time(ini + offset)} --> {_fmt_srt_time(min(fim, duracao) + offset)}\n{texto}\n")
+        cursor += max(1, round(duracao * seq_fps))
+    destino_srt.parent.mkdir(parents=True, exist_ok=True)
+    destino_srt.write_text("\n".join(linhas), encoding="utf-8")
+    return destino_srt, n
 
 
 def gerar_xml_individual(

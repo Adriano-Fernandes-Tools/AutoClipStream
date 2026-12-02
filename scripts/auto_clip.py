@@ -34,10 +34,13 @@ from config import (
     MARKETING_DIR,
     SUBPROCESS_FLAGS,
     VIDEO_EXTENSIONS,
+    block_analysis_path,
+    check_cancelled,
     ensure_channel_structure,
     format_mmss,
     get_ffmpeg_bin,
     load_channels_config,
+    run_cancellable,
     sanitize_channel_name,
 )
 
@@ -62,9 +65,8 @@ def score_audio(video_path: Path) -> float:
         "-",
     ]
     try:
-        result = subprocess.run(
+        result = run_cancellable(
             cmd,
-            capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -100,9 +102,8 @@ def score_audio_peaks(
         "-",
     ]
     try:
-        result = subprocess.run(
+        result = run_cancellable(
             cmd,
-            capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -606,6 +607,7 @@ def analyze_block(
             pass
 
     # --- AI (opcional) ---
+    check_cancelled()
     ai_score: int | None = None
     ai_momentos: list[dict[str, Any]] = []
     resumo_bloco_ai = ""
@@ -744,6 +746,7 @@ def analyze_block(
             })
 
     # --- Plugins (Scene Change, OCR na tela, Gemma Vision, etc) ---
+    check_cancelled()
     plugin_moments: list[dict[str, Any]] = []
     visual_score = 0.0
     try:
@@ -805,6 +808,7 @@ def analyze_block(
         "score": final_score,
         "audio_score": audio_score,
         "text_score": text_score,
+        "has_transcript": bool(transcript_segs),
         "chat_score": chat_score,
         "visual_score": visual_score,
         "chat_lang": chat_lang,
@@ -820,13 +824,17 @@ def analyze_block(
 
 
 def save_auto_markers(canal: str, block_stem: str, analysis: dict[str, Any]) -> Path:
-    """Salva o resultado da análise como marcadores_automaticos/<stem>.json no canal."""
+    """Salva a análise em 05_cortes_extraidos/<bloco>/analise.json (junto dos clipes do bloco).
+
+    Assim, apagar a pasta de cortes do bloco também apaga a análise do Clipes & Analytics.
+    """
     safe = sanitize_channel_name(canal)
-    paths = ensure_channel_structure(safe)
-    markers_dir = paths["root"] / "marcadores_automaticos"
-    markers_dir.mkdir(exist_ok=True)
-    out = markers_dir / f"{block_stem}.json"
+    out = block_analysis_path(safe, block_stem)
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(analysis, indent=2, ensure_ascii=False), encoding="utf-8")
+    # Remove a cópia antiga (marcadores_automaticos/) para não ficar análise órfã.
+    legacy = ensure_channel_structure(safe)["root"] / "marcadores_automaticos" / f"{Path(block_stem).stem}.json"
+    legacy.unlink(missing_ok=True)
     return out
 
 
@@ -850,7 +858,7 @@ def main(argv: list[str] | None = None) -> int:
     canal = sanitize_channel_name(args.canal)
     paths = ensure_channel_structure(canal)
     fila = paths["02_para_processar"]
-    pre_dir = fila / "_pre_transcricoes"
+    pre_dir = paths["transcricoes"]
 
     targets: list[Path] = []
     if args.bloco:

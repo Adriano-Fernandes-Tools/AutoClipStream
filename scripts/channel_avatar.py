@@ -64,6 +64,27 @@ def _http_get(url: str, limit: int) -> tuple[bytes, str]:
     return data, ctype
 
 
+def _find_og_image(url: str, limit: int = 8 * 1024 * 1024) -> str | None:
+    """Lê a página em pedaços e para assim que acha o og:image.
+
+    A página de canal do YouTube passa de 2 MB; não precisamos baixá-la inteira.
+    """
+    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8"})
+    buf = b""
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        while len(buf) < limit:
+            chunk = resp.read(128 * 1024)
+            if not chunk:
+                break
+            # Reprocessa só o fim já lido + o novo pedaço (a tag pode cair na emenda).
+            tail_start = max(0, len(buf) - 2048)
+            buf += chunk
+            m = _OG_RE.search(buf[tail_start:].decode("utf-8", errors="replace"))
+            if m:
+                return m.group(1) or m.group(2)
+    return None
+
+
 def _guess_mime(data: bytes) -> str:
     if data[:3] == b"\xff\xd8\xff":
         return "image/jpeg"
@@ -108,11 +129,10 @@ def get_channel_avatar(channel_name: str, channel_url: str) -> tuple[bytes, str]
         if img_path.exists() and time.time() - img_path.stat().st_mtime < CACHE_TTL_SEC:
             return _cached()
         try:
-            html, _ = _http_get(page, 2 * 1024 * 1024)
-            m = _OG_RE.search(html.decode("utf-8", errors="replace"))
-            if not m:
+            og = _find_og_image(page)
+            if not og:
                 raise ValueError("og:image não encontrado")
-            img_url = urllib.parse.urljoin(page, (m.group(1) or m.group(2)).replace("&amp;", "&"))
+            img_url = urllib.parse.urljoin(page, og.replace("&amp;", "&"))
             if urllib.parse.urlparse(img_url).scheme not in ("http", "https"):
                 raise ValueError("URL de imagem inválida")
             data, _ = _http_get(img_url, MAX_BYTES)

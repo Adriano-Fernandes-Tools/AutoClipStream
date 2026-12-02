@@ -232,7 +232,9 @@ def _classify_capture_error(stderr_lines: list[str], url: str) -> tuple[bool, st
     offline_markers = (
         "no playable streams found",
         "is offline",
+        "not currently live",
         "live event will begin",
+        "waiting for scheduled stream",
     )
     if any(m in joined for m in offline_markers):
         return False, "Canal offline no momento."
@@ -345,7 +347,7 @@ class ChannelRecorder:
             dur_str = format_mmss(dur) if dur is not None else "?:??"
             size_mb = size / (1024 * 1024)
             self._log(
-                f"Bloco fechado -> 02_para_processar/{dst.name} ({dur_str} | {size_mb:.1f} MB)"
+                f"Bloco fechado -> {dst.parent.name}/{dst.name} ({dur_str} | {size_mb:.1f} MB)"
             )
             _append_recording_log(
                 self.paths["registro_gravacoes"],
@@ -490,9 +492,10 @@ class ChannelRecorder:
             str(out_pattern),
         ]
 
-        self._log(
-            f"Conectando ({engine} | blocos de {self.segment_seconds // 60} min): {self.url}"
-        )
+        if not getattr(self, "_quiet_connect", False):
+            self._log(
+                f"Conectando ({engine} | blocos de {self.segment_seconds // 60} min): {self.url}"
+            )
 
         with self._pos_lock:
             self._progress_sec = None
@@ -511,6 +514,9 @@ class ChannelRecorder:
 
         capture_proc: subprocess.Popen[bytes] | None = None
         ffmpeg_proc: subprocess.Popen[bytes] | None = None
+        cap_errs: list[str] = []
+        ff_errs: list[str] = []
+        cap_code = -1
 
         try:
             capture_proc = subprocess.Popen(
@@ -531,8 +537,6 @@ class ChannelRecorder:
                 capture_proc.stdout.close()
 
             # Consome stderr e progress do ffmpeg em threads leves para não encher buffer
-            cap_errs: list[str] = []
-            ff_errs: list[str] = []
 
             def _drain_progress(stream) -> None:
                 try:
@@ -544,8 +548,11 @@ class ChannelRecorder:
                                 try:
                                     sec = int(raw_val) / 1_000_000.0
                                     with self._pos_lock:
+                                        first = self._progress_sec is None
                                         self._progress_sec = sec
                                         self._progress_ts = time.time()
+                                    if first:
+                                        self._log(f"Live no ar! Gravando via {engine}.")
                                 except ValueError:
                                     pass
                 except Exception:
@@ -557,7 +564,11 @@ class ChannelRecorder:
                         line = raw_line.decode("utf-8", errors="replace").strip()
                         if line:
                             bucket.append(line)
-                            if "error" in line.lower() or "unable" in line.lower():
+                            # Antes do stream começar a fluir os erros são guardados e
+                            # resumidos depois (canal offline gera vários erros esperados).
+                            with self._pos_lock:
+                                flowing = self._progress_sec is not None
+                            if flowing and ("error" in line.lower() or "unable" in line.lower()):
                                 self._log(f"[{prefix}] {line}")
                 except Exception:
                     pass
@@ -626,11 +637,7 @@ class ChannelRecorder:
             self._drain_remaining(moved_names, csv_path)
 
         produced = len(moved_names) > 0
-        if not produced and cap_errs:
-            last_line = cap_errs[-1]
-            if "error" not in last_line.lower() and "unable" not in last_line.lower():
-                self._log(f"[{engine}] {last_line}")
-
+        self._last_ff_errs = ff_errs
         return produced, cap_code, cap_errs
 
     def run_forever(self) -> None:
@@ -664,8 +671,12 @@ class ChannelRecorder:
                 )
                 chat_rec.start()
 
+        offline_streak = 0
         while not self.stop_event.is_set():
             cycle_produced = False
+            cycle_offline = True
+            # Enquanto o canal segue offline, as tentativas não repetem "Conectando..." no log.
+            self._quiet_connect = offline_streak > 0
 
             for idx, engine in enumerate(engines):
                 if self.stop_event.is_set():
@@ -712,25 +723,45 @@ class ChannelRecorder:
                     return
 
                 if msg == "Canal offline no momento.":
-                    self._log(msg)
+                    pass
+                else:
+                    # Erro inesperado: mostra as últimas linhas relevantes do capturador e do FFmpeg.
+                    cycle_offline = False
+                    detail = [
+                        f"[{engine}] {l}" for l in stderr_lines
+                        if "error" in l.lower() or "unable" in l.lower()
+                    ][-2:]
+                    detail += [
+                        f"[ffmpeg] {l}" for l in getattr(self, "_last_ff_errs", [])
+                        if "error" in l.lower()
+                    ][-1:]
+                    for line in detail or [f"[{engine}] {msg or 'sem stream (motivo desconhecido)'}"]:
+                        self._log(line)
 
                 if has_next:
-                    next_engine = engines[idx + 1]
-                    self._log(
-                        f"Sem stream via {engine}. Tentando fallback com {next_engine} em 2s..."
-                    )
                     self.stop_event.wait(2)
 
             if self.stop_event.is_set():
                 break
 
             if cycle_produced:
+                offline_streak = 0
                 self._log(
                     f"Transmissão encerrada ou caiu. Reconectando em {self.reconnect_seconds}s..."
                 )
+            elif cycle_offline:
+                offline_streak += 1
+                # Uma mensagem ao ficar offline e um lembrete a cada ~30 tentativas.
+                if offline_streak == 1:
+                    self._log(
+                        f"Canal offline. Aguardando a live começar (verificando a cada {self.reconnect_seconds}s)..."
+                    )
+                elif offline_streak % 30 == 0:
+                    self._log(f"Ainda offline. Continuo verificando a cada {self.reconnect_seconds}s.")
             else:
+                offline_streak = 0
                 self._log(
-                    f"Live offline ou indisponível neste ciclo. Nova tentativa em {self.reconnect_seconds}s..."
+                    f"Live indisponível neste ciclo. Nova tentativa em {self.reconnect_seconds}s..."
                 )
             self.stop_event.wait(self.reconnect_seconds)
 

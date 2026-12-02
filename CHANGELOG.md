@@ -1,5 +1,45 @@
 # Changelog
 
+## Versao 1.3.0
+### Gravacoes no lugar do pipeline de lotes
+- A aba **Gravacoes & Timelines** lista cada bloco gravado com miniatura, duracao e situacao (transcrito, clipes, pontos marcados), e os botoes **Transcrever**, **Gerar cortes** e **XML** ao lado de cada um.
+- **XML** num clique: a IA escolhe os melhores trechos, monta a timeline e a gravacao desce para **Prontos p/ edicao**, com Premiere, DaVinci, CapCut e legenda. Nao e mais preciso "Preparar p/ Edicao" antes.
+- Selecao multipla: marque varias gravacoes para transcrever, gerar cortes ou **Juntar e gerar XML** numa timeline so.
+- Menu **...** em cada gravacao (assistir, abrir pasta, ver/editar a transcricao, refazer transcricao ou cortes, mover para descartados, excluir) e em cada timeline (resumo da IA, legenda, refazer com a IA, voltar para gravacoes, excluir). O menu abre para cima quando nao cabe embaixo.
+- Cards de etapa no topo agora sao 4 (Gravacao, Transcricao, Cortes, Timeline IA), com contagem, barra de progresso e Auto/Manual. "Analise IA" e "Edicao" viraram uma etapa so.
+- A IA reaproveita a analise ja feita pelo "Gerar cortes" do bloco e usa a IA e o jogo configurados no canal.
+- "Cancelar tarefa" tambem interrompe a geracao da timeline; o lote fica aguardando e pode ser retomado com **Gerar XML**.
+
+### Pastas dos canais reorganizadas
+- Cada canal agora tem so as pastas que aparecem na tela: `gravando/`, `gravacoes/`, `prontos_para_edicao/`, `cortes/` e `descartados/`. O que e interno (lotes em preparo, historico, cache, transcricoes do Whisper e arquivos de estado) fica em `_sistema/`, pasta oculta.
+- A legenda `.srt` e o chat ficam ao lado do video em `gravacoes/` e acompanham o bloco quando ele vira timeline (ou volta para as gravacoes).
+- Timelines novas ganham nome legivel com a data e a hora do primeiro bloco (ex.: `2026-12-01_14h05`) em vez de `lote_20261202_152744`.
+- Na primeira abertura, o app migra automaticamente as pastas antigas (`01_gravando` ... `06_arquivo_descartados`, `_historico_lotes`, `_cache_frames`, `_pre_transcricoes`), sem sobrescrever nada, e corrige os caminhos dos XML/EDL/CapCut ja gerados.
+
+### Gravador
+- Canal offline nao enche mais o log: em vez dos erros do streamlink/yt-dlp/FFmpeg a cada tentativa, aparece uma unica mensagem "Canal offline. Aguardando a live comecar" e um aviso "Live no ar!" quando a gravacao comeca.
+- O chat da Twitch so conecta enquanto ha gravacao e, se falhar, tenta de novo com intervalo crescente e sem repetir a mensagem a cada 10 s.
+
+### Legenda da timeline
+- Cada timeline pronta ganha uma legenda unica (`<canal>_<lote>_legenda.srt`) juntando as falas de todos os blocos, ja sincronizada com o XML. No Premiere ou no DaVinci, importe o arquivo e solte no inicio da timeline. Botao **CC** no grupo Exportar.
+
+### Clipes
+- Botao **Clipar** em "Momentos detectados" para gerar o clipe de um momento especifico (some quando o momento ja virou clipe).
+- "Cancelar tarefa" interrompe de fato a geracao de cortes: encerra na hora o FFmpeg, a analise e o Whisper, e registra o cancelamento no log.
+- Nomes de pastas internas (`02_para_processar` etc.) trocados por descricoes legiveis na interface.
+
+### Organizacao das pastas de cortes
+- Cada bloco tem uma unica pasta em `cortes/<bloco>/` (sem os prefixos `cortes_`/`auto_`), com os clipes manuais, automaticos e do botao Clipar.
+- A analise do bloco (momentos e scores do Clipes & Analytics) passa a ficar dentro dessa pasta (`analise.json`), em vez de `marcadores_automaticos/`. Apagar a pasta do corte apaga tambem a analise.
+- Na primeira abertura, o app reorganiza automaticamente as pastas antigas (clipes com mesmo nome sao mantidos com prefixo de origem).
+- Com pasta de saida personalizada, os clipes ficam em `<saida>/<canal>/<bloco>/`.
+
+### Correcoes
+- Foto de perfil de canais do YouTube nao carregava (pagina do canal passa de 2 MB).
+- Momentos de clipes gerados no modo automatico (`auto_<bloco>`) agora aparecem como "clipados" no Analytics.
+- Removido o botao "Cancelar tarefa" duplicado do topo do canal (fica o da faixa de tarefa em andamento).
+- Marcadores feitos ao vivo passam a entrar na analise do lote (o campo do arquivo nao era reconhecido).
+
 ## Versao 1.2.0
 ### Nova interface
 - Sidebar enxuta: logo, versao, servidor compacto, **Gravar todos** (grava so canais ativos) e lista de canais com foto de perfil e status (gravando, ao vivo, offline, inativo, processando). Canais inativos aparecem em cinza.

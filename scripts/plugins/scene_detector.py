@@ -36,7 +36,7 @@ class SceneChangePlugin(BaseDetectorPlugin):
             return []
 
         try:
-            from config import SUBPROCESS_FLAGS, get_ffmpeg_bin
+            from config import get_ffmpeg_bin, run_cancellable
         except Exception:
             return []
 
@@ -53,14 +53,13 @@ class SceneChangePlugin(BaseDetectorPlugin):
             "-",
         ]
         try:
-            res = subprocess.run(
+            # Mata o FFmpeg se o usuário cancelar a geração de cortes.
+            res = run_cancellable(
                 cmd,
-                capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 timeout=120,
-                creationflags=SUBPROCESS_FLAGS,
             )
         except Exception:
             return []

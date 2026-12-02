@@ -142,8 +142,21 @@ class TwitchChatRecorder:
             except Exception:
                 pass
 
+    def _is_recording(self) -> bool:
+        try:
+            pos = self.get_position_fn()
+        except Exception:
+            return False
+        return bool(pos and pos.get("arquivo"))
+
     def _run_loop(self) -> None:
+        # Só conecta ao chat enquanto há um bloco sendo gravado: com o canal offline as mensagens
+        # seriam descartadas e as reconexões só encheriam o log.
+        failures = 0
         while not self.stop_event.is_set():
+            if not self._is_recording():
+                self.stop_event.wait(5.0)
+                continue
             sock: ssl.SSLSocket | None = None
             try:
                 raw_sock = socket.create_connection((TWITCH_IRC_HOST, TWITCH_IRC_PORT), timeout=15)
@@ -154,9 +167,18 @@ class TwitchChatRecorder:
                 nick = f"justinfan{random.randint(10000, 99999)}"
                 sock.sendall(f"PASS SCHMOOPIIE\r\nNICK {nick}\r\nJOIN #{self.channel_login}\r\n".encode("utf-8"))
                 self._log(f"Conectado ao chat da Twitch (#{self.channel_login}) em modo leitura.")
+                failures = 0
 
                 buf = ""
+                idle_since: float | None = None
                 while not self.stop_event.is_set():
+                    if self._is_recording():
+                        idle_since = None
+                    elif idle_since is None:
+                        idle_since = time.time()
+                    elif time.time() - idle_since > 60:
+                        self._log(f"Gravação parada; chat (#{self.channel_login}) desconectado até a live voltar.")
+                        break
                     try:
                         data = sock.recv(4096)
                         if not data:
@@ -178,8 +200,15 @@ class TwitchChatRecorder:
                         continue
             except Exception as exc:
                 if not self.stop_event.is_set():
-                    self._log(f"Reconectando chat (#{self.channel_login}) em 10s: {exc}")
-                    self.stop_event.wait(10.0)
+                    failures += 1
+                    delay = min(120.0, 10.0 * (2 ** min(failures - 1, 4)))
+                    # Registra a 1ª falha e depois só de tempos em tempos, para não repetir a cada tentativa.
+                    if failures == 1 or failures % 5 == 0:
+                        self._log(
+                            f"Chat (#{self.channel_login}) indisponível ({exc}). "
+                            f"Tentando de novo em {int(delay)}s (tentativa {failures})."
+                        )
+                    self.stop_event.wait(delay)
             finally:
                 if sock is not None:
                     try:
