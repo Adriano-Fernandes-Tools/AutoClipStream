@@ -34,7 +34,9 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 from config import (
     SUBPROCESS_FLAGS,
+    TaskCancelled,
     ensure_channel_structure,
+    run_cancellable,
     format_mmss,
     gerar_srt_trecho,
     get_ffmpeg_bin,
@@ -121,13 +123,12 @@ def _cortar_trecho(
             "+faststart",
             str(dst_mp4),
         ]
-        return subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            creationflags=SUBPROCESS_FLAGS,
-        )
+        try:
+            # Mata o FFmpeg se o usuário cancelar a tarefa (Gerar cortes).
+            return run_cancellable(cmd, text=True, encoding="utf-8", errors="replace")
+        except TaskCancelled:
+            dst_mp4.unlink(missing_ok=True)
+            raise
 
     global _NVENC_FAILED
     if encoder == "nvenc" or (encoder == "auto" and not _NVENC_FAILED):

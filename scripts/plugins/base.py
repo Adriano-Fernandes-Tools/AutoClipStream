@@ -32,7 +32,15 @@ def parse_frame_timestamp(frame_path: Path, default: float = 0.0) -> float:
 
 
 def get_cached_frames_dir(video_path: Path) -> Path:
-    """Returns the shared per-block frame cache directory."""
+    """Returns the shared per-block frame cache directory (canal/_sistema/cache/<bloco>)."""
+    try:
+        from config import channel_root_of, channel_subdir
+
+        root = channel_root_of(video_path)
+        if root is not None:
+            return channel_subdir(root, "cache") / video_path.stem
+    except Exception:
+        pass
     return video_path.parent / "_cache_frames" / video_path.stem
 
 

@@ -42,6 +42,9 @@ from config import (
     OVERLAP_CONTEXT_SECONDS,
     PRE_TRANSCRICOES_DIRNAME,
     SUBPROCESS_FLAGS,
+    channel_root_of,
+    channel_subdir,
+    pre_transcription_paths,
     THUMB_HEIGHT,
     THUMB_WIDTH,
     VAD_ENABLED,
@@ -225,11 +228,27 @@ def _extrair_overlap_final(
     }
 
 
-def _criar_pasta_lote(dir_processando: Path) -> tuple[str, Path]:
-    base_id = f"lote_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+def _nome_timeline(videos: list[Path]) -> str:
+    """Nome legível da timeline a partir do 1º bloco: 2026-12-01_17h01 (data/hora da gravação)."""
+    for v in sorted(videos, key=lambda p: p.name):
+        m = re.search(r"(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-\d{2}", v.stem)
+        if m:
+            return f"{m.group(1)}_{m.group(2)}h{m.group(3)}"
+    return datetime.now().strftime("%Y-%m-%d_%Hh%M")
+
+
+def _criar_pasta_lote(dir_processando: Path, videos: list[Path] | None = None) -> tuple[str, Path]:
+    base_id = _nome_timeline(videos or [])
+    edicao_dir = channel_subdir(dir_processando.parent.parent, "04_para_edicao") \
+        if dir_processando.parent.name == "_sistema" else None
+    hist_dir = dir_processando.parent / "historico" if dir_processando.parent.name == "_sistema" else None
     lote_id = base_id
     sufixo = 2
-    while (dir_processando / lote_id).exists():
+    # O nome precisa ser único também entre as timelines prontas e o histórico.
+    def _em_uso(nome: str) -> bool:
+        return any(d is not None and (d / nome).exists() for d in (dir_processando, edicao_dir, hist_dir))
+
+    while _em_uso(lote_id):
         lote_id = f"{base_id}_{sufixo}"
         sufixo += 1
     lote_dir = dir_processando / lote_id
@@ -355,6 +374,16 @@ def _montar_pacote_md(pacote: dict[str, Any], estado_live_texto: str) -> str:
     return "\n".join(linhas)
 
 
+def _pre_paths_for(vp: Path) -> tuple[Path, Path]:
+    """(json, srt) da pré-transcrição: json em _sistema/transcricoes, srt ao lado do vídeo."""
+    root = channel_root_of(vp)
+    if root is not None:
+        json_p, _ = pre_transcription_paths(root, vp.stem)
+    else:
+        json_p = vp.parent / PRE_TRANSCRICOES_DIRNAME / f"{vp.stem}.json"
+    return json_p, vp.with_suffix(".srt")
+
+
 def pre_transcrever_arquivos(
     video_paths: list[Path],
     whisper_model_name: str,
@@ -369,7 +398,7 @@ def pre_transcrever_arquivos(
             continue
         if (agora - vp.stat().st_mtime) < 3.0:
             continue
-        cache_json = vp.parent / PRE_TRANSCRICOES_DIRNAME / f"{vp.stem}.json"
+        cache_json, _ = _pre_paths_for(vp)
         if cache_json.exists():
             continue
         pendentes.append(vp)
@@ -386,10 +415,8 @@ def pre_transcrever_arquivos(
             print(f"  [PULANDO] '{vp.name}' foi movido antes da pré-transcrição.")
             continue
 
-        cache_dir = vp.parent / PRE_TRANSCRICOES_DIRNAME
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        cache_json = cache_dir / f"{vp.stem}.json"
-        cache_srt = cache_dir / f"{vp.stem}.srt"
+        cache_json, cache_srt = _pre_paths_for(vp)
+        cache_json.parent.mkdir(parents=True, exist_ok=True)
         if cache_json.exists():
             continue
 
@@ -486,11 +513,9 @@ def parse_srt_to_segments(srt_path: Path) -> list[dict[str, Any]]:
 
 
 def _carregar_pre_transcricao(
-    pre_dir: Path, video_path: Path, language: str | None
+    pre_json: Path, pre_srt: Path, language: str | None
 ) -> tuple[list[dict[str, Any]], str] | None:
-    """Tenta reaproveitar cache de pré-transcrição de 02_para_processar/_pre_transcricoes/."""
-    pre_json = pre_dir / f"{video_path.stem}.json"
-    pre_srt = pre_dir / f"{video_path.stem}.srt"
+    """Tenta reaproveitar a pré-transcrição (json em _sistema/transcricoes, srt ao lado do vídeo)."""
     if pre_json.exists():
         try:
             data = json.loads(pre_json.read_text(encoding="utf-8"))
@@ -517,24 +542,22 @@ def _buscar_transcricao_existente(
 ) -> tuple[list[dict[str, Any]], str] | None:
     """Busca exaustivamente se este vídeo já foi transcrito antes em qualquer pasta do canal."""
     stem = video_path.stem
-    dir_entrada = channel_paths.get("02_para_processar")
-    if dir_entrada:
-        pre_dir = dir_entrada / PRE_TRANSCRICOES_DIRNAME
-        res = _carregar_pre_transcricao(pre_dir, video_path, language)
-        if res is not None:
-            return res
+    canal_root = channel_paths.get("root") or channel_root_of(video_path) or video_path.parent.parent
+    pre_json, pre_srt = pre_transcription_paths(canal_root, stem)
+    res = _carregar_pre_transcricao(pre_json, pre_srt, language)
+    if res is not None:
+        return res
 
     parent_pre = video_path.parent / PRE_TRANSCRICOES_DIRNAME
     if parent_pre.exists():
-        res = _carregar_pre_transcricao(parent_pre, video_path, language)
+        res = _carregar_pre_transcricao(parent_pre / f"{stem}.json", parent_pre / f"{stem}.srt", language)
         if res is not None:
             return res
 
-    canal_root = channel_paths.get("root", video_path.parent.parent)
     candidatos_busca = [
-        canal_root / "03_em_processamento",
-        canal_root / "04_para_edicao",
-        canal_root / "_historico_lotes",
+        channel_subdir(canal_root, "03_em_processamento"),
+        channel_subdir(canal_root, "04_para_edicao"),
+        channel_subdir(canal_root, "_historico_lotes"),
     ]
     for pasta_base in candidatos_busca:
         if not pasta_base.exists():
@@ -555,8 +578,13 @@ def _buscar_transcricao_existente(
                     pass
 
     # Verifica marcadores automáticos salvos
-    marker_auto = canal_root / "marcadores_automaticos" / f"{stem}.json"
-    if marker_auto.exists():
+    try:
+        from config import find_block_analysis
+
+        marker_auto = find_block_analysis(canal_root.name, stem)
+    except Exception:
+        marker_auto = None
+    if marker_auto is not None and marker_auto.exists():
         try:
             m_data = json.loads(marker_auto.read_text(encoding="utf-8"))
             if isinstance(m_data, dict) and isinstance(m_data.get("segments"), list) and m_data["segments"]:
@@ -605,7 +633,7 @@ def preparar_canal(
             print(f"[{safe_name}] Nenhum vídeo pendente em 02_para_processar/.")
         return None
 
-    lote_id, lote_dir = _criar_pasta_lote(paths["03_em_processamento"])
+    lote_id, lote_dir = _criar_pasta_lote(paths["03_em_processamento"], prontos)
     transcricoes_dir = lote_dir / "transcricoes"
     frames_dir = lote_dir / "frames"
     transcricoes_dir.mkdir(exist_ok=True)
@@ -617,6 +645,14 @@ def preparar_canal(
     for src in prontos:
         dst = lote_dir / src.name
         shutil.move(str(src), str(dst))
+        # Legenda e chat ficam ao lado do vídeo em gravacoes/ e acompanham o bloco.
+        for side_ext in (".srt", ".chat.jsonl"):
+            side = src.parent / f"{src.stem}{side_ext}"
+            if side.is_file():
+                try:
+                    shutil.move(str(side), str(lote_dir / side.name))
+                except OSError:
+                    pass
         videos_no_lote.append(dst)
         print(f"  -> Movido para processamento: {dst.name}")
 
@@ -756,7 +792,7 @@ def _canais_com_pendencias() -> list[str]:
     pendentes: list[str] = []
     base = get_canais_dir()
     for name in list_channel_names():
-        dir_entrada = base / name / "02_para_processar"
+        dir_entrada = ensure_channel_structure(name)["02_para_processar"]
         if not dir_entrada.exists():
             continue
         has_video = any(

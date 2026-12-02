@@ -1374,7 +1374,11 @@ button.chip:hover { border-color: var(--accent-border); }
 .mom-head label { margin-left: auto; font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .mom-head input { accent-color: var(--accent); }
 .mom-list { max-height: 340px; overflow-y: auto; padding: 0 8px 8px; }
-.mom-row { display: grid; grid-template-columns: 52px 150px minmax(0, 1fr) 72px; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 7px; }
+.badge-clip { background: rgba(251,146,60,.14); color: #fb923c; cursor: pointer; }
+.badge-clip:hover { background: rgba(251,146,60,.24); }
+.mom-act { display: flex; justify-content: flex-end; }
+.mom-clip-btn { padding: 3px 9px; font-size: 11px; white-space: nowrap; }
+.mom-row { display: grid; grid-template-columns: 52px 150px minmax(0, 1fr) 72px 84px; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 7px; }
 .mom-row.click { cursor: pointer; }
 .mom-row:hover { background: var(--bg-surface-hover); }
 .mom-row.clipped { background: rgba(251,146,60,.07); box-shadow: inset 2px 0 0 #fb923c; }
@@ -1443,6 +1447,38 @@ body.drawer-open .drawer { transform: none; }
 .sw.on { background: var(--accent); }
 .sw.on::after { left: 17px; }
 .drawer .mode-box { background: var(--bg-input); }
+/* ---------- Gravações e timelines (v1.3) ---------- */
+.section-card.menus-ok { overflow: visible; }
+.rec-row { display:grid; grid-template-columns: 18px 96px minmax(0,1fr) auto; gap:14px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--hairline); }
+.rec-row:last-child { border-bottom:none; }
+.rec-row:hover { background: rgba(255,255,255,.015); }
+.rec-row.sel { background: rgba(124,92,255,.07); }
+.rec-row input[type=checkbox] { width:15px; height:15px; accent-color: var(--accent); cursor:pointer; margin:0; }
+.rec-thumb { width:96px; height:54px; border-radius:6px; background:#161922; position:relative; overflow:hidden; border:1px solid var(--hairline); display:grid; place-items:center; color: var(--text-dim); font-size:16px; }
+.rec-thumb img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.rec-thumb small { position:absolute; right:4px; bottom:3px; font-size:10px; background:rgba(0,0,0,.72); padding:0 4px; border-radius:3px; color:#fff; font-variant-numeric: tabular-nums; }
+.rec-name { font-size:13px; font-weight:600; color: var(--text); }
+.rec-file { font-family: var(--font-mono); font-size:11px; color: var(--text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rec-meta { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:4px; }
+.rec-acts { display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
+.btn.is-done { color:#86efac; border-color: rgba(34,197,94,.35); background: rgba(34,197,94,.08); }
+.sel-bar { display:flex; align-items:center; gap:10px; padding:9px 16px; background: rgba(124,92,255,.12); border-bottom:1px solid rgba(124,92,255,.3); font-size:12.5px; color: var(--text); flex-wrap:wrap; }
+.sel-bar .grow { flex:1; }
+.flow-hint { text-align:center; font-size:11.5px; color: var(--text-dim); margin:-6px 0; }
+.stage-count small { font-size:14px; color: var(--text-dim); font-weight:500; }
+.stage-bar i.indet { width:40% !important; animation: stageIndet 1.4s ease-in-out infinite; }
+@keyframes stageIndet { 0% { margin-left:-40%; } 100% { margin-left:100%; } }
+.more-wrap { position:relative; }
+.more-menu { position:absolute; right:0; top:calc(100% + 6px); z-index:30; width:260px; background: var(--bg-elevated); border:1px solid var(--hairline-strong); border-radius:8px; padding:5px; box-shadow:0 10px 30px rgba(0,0,0,.45); }
+.more-menu.up { top:auto; bottom:calc(100% + 6px); }
+.more-menu button { display:flex; gap:10px; align-items:center; width:100%; text-align:left; background:none; border:none; color: var(--text); font: inherit; font-size:12px; padding:7px 9px; border-radius:5px; cursor:pointer; }
+.more-menu button:hover:not(:disabled) { background: rgba(255,255,255,.06); }
+.more-menu button:disabled { color: var(--text-dim); cursor:default; }
+.more-menu button small { margin-left:auto; color: var(--text-dim); font-size:10.5px; }
+.more-menu hr { border:none; border-top:1px solid var(--hairline); margin:4px 2px; }
+.more-menu .danger { color:#fca5a5; }
+.icon-btn.open { background: var(--bg-elevated); color: var(--text); }
+.export-group .x-srt { color:#fbbf24; }
 </style>
 </head>
 <body>
@@ -1604,7 +1640,7 @@ body.drawer-open .drawer { transform: none; }
         <span>Limpar fila pós-clip</span>
         <input id="sideDeleteBlockAfterClip" type="checkbox" style="width:14px;height:14px;accent-color:var(--accent);cursor:pointer;">
       </label>
-      <div class="mode-hint" style="margin-top:2px;">Exclui bloco bruto de 02_para_processar após cortar MP4s deste canal</div>
+      <div class="mode-hint" style="margin-top:2px;">Exclui o bloco bruto da fila após cortar os MP4s deste canal</div>
     </div>
     </div>
   </aside>
@@ -1666,7 +1702,7 @@ body.drawer-open .drawer { transform: none; }
           <input id="fDeleteBlockAfterClip" type="checkbox" style="width:14px;height:14px;accent-color:var(--accent);cursor:pointer;">
         </label>
         <div class="field-hint" style="font-size:11px;color:var(--text-dim);margin-top:2px;">
-          Exclui apenas o bloco bruto de 02_para_processar/ após extrair os cortes MP4 deste canal para poupar disco. Lotes não são afetados.
+          Exclui apenas o bloco bruto da fila após extrair os cortes MP4 deste canal para poupar disco. Lotes não são afetados.
         </div>
       </div>
       <div class="field form-full">
@@ -1709,7 +1745,7 @@ body.drawer-open .drawer { transform: none; }
       <div class="field form-full">
         <label class="side-label" style="padding:0;font-size:11.5px;" for="inputOutputDir">Pasta de Saída dos Clipes</label>
         <div style="display:flex;gap:6px;min-width:0;">
-          <input id="inputOutputDir" type="text" placeholder="(Padrão: 05_cortes_extraidos no canal)" style="flex:1;min-width:0;">
+          <input id="inputOutputDir" type="text" placeholder="(Padrão: pasta cortes do canal)" style="flex:1;min-width:0;">
           <button id="btnBrowseOutputDir" class="btn btn-sm" title="Escolher pasta no computador">Pasta</button>
         </div>
         <div style="display:flex;gap:6px;">
@@ -1839,7 +1875,7 @@ body.drawer-open .drawer { transform: none; }
   </div>
 </div>
 
-<!-- Modal Gerenciador de Blocos da Fila (02_para_processar) -->
+<!-- Modal Gerenciador de Blocos da Fila (gravacoes) -->
 <div id="queueModal" class="modal-backdrop">
   <div class="modal" style="max-width:720px;max-height:85vh;display:flex;flex-direction:column;">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
@@ -1948,7 +1984,7 @@ body.drawer-open .drawer { transform: none; }
       <div class="field">
         <label for="setupInputOutputDir">Pasta de saída dos clipes MP4 finais (opcional)</label>
         <div style="display:flex;gap:6px;min-width:0;">
-          <input id="setupInputOutputDir" type="text" placeholder="(Padrão: 05_cortes_extraidos dentro do canal)" style="flex:1;min-width:0;">
+          <input id="setupInputOutputDir" type="text" placeholder="(Padrão: pasta cortes dentro do canal)" style="flex:1;min-width:0;">
           <button class="btn btn-sm" onclick="browseFolderInto('setupInputOutputDir')">Pasta</button>
         </div>
       </div>
@@ -2620,6 +2656,21 @@ function renderJobBanner() {
       : `✂️ Gerando cortes (${ch}) — ${lastClipLog?.text || 'analisando blocos...'}`;
     return;
   }
+  // Timeline com IA (botão XML): análise roda fora do JOB_MGR entre o preparo e o XML.
+  const tlBusy = state.data?.timeline_busy || {};
+  const tlChannels = Object.keys(tlBusy);
+  if (!job?.running && tlChannels.length) {
+    const ch = tlChannels.includes(state.selectedChannel) ? state.selectedChannel : tlChannels[0];
+    const cancelling = Boolean(tlBusy[ch]?.cancelling);
+    const lastLog = (state.data?.logs?.channels?.[ch] || []).filter(l => String(l.source).toUpperCase() === 'LOTE').slice(-1)[0];
+    banner.className = 'job-banner visible';
+    dismissBtn.style.display = 'none';
+    if (cancelBtn) cancelBtn.style.display = cancelling ? 'none' : 'inline-flex';
+    textEl.textContent = cancelling
+      ? `⏳ Cancelando a geração da timeline (${ch})…`
+      : `🤖 Gerando timeline com IA (${ch}) — ${lastLog?.text || 'analisando...'}`;
+    return;
+  }
   if (!job) {
     banner.className = 'job-banner';
     return;
@@ -2731,7 +2782,345 @@ function renderDetailsAreas(det, forceEstadoOverwrite = false) {
   }
 }
 
+// ---------- Gravações e timelines (lista principal do canal) ----------
+const encArg = s => encodeURIComponent(String(s ?? '')).replace(/'/g, '%27');
+
+function recordingTitle(name) {
+  const m = String(name || '').match(/(\d{4})-(\d{2})-(\d{2})[_ T](\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]} · ${m[4]}:${m[5]}` : String(name || '').replace(/\.[^.]+$/, '');
+}
+
+function fmtDur(sec) {
+  const s = Math.round(Number(sec) || 0);
+  if (!s) return '—';
+  const h = Math.floor(s / 3600);
+  const m = Math.round((s % 3600) / 60);
+  if (h) return `${h}h${String(m).padStart(2, '0')}`;
+  return `${Math.max(1, m)}min`;
+}
+
+function getChannelRecs(ch) {
+  return (state.data?.canais || []).find(c => c.nome === ch)?.recordings || [];
+}
+
+function recSelection(ch, recs) {
+  state.recSel = state.recSel || {};
+  const s = state.recSel[ch] || (state.recSel[ch] = new Set());
+  const names = new Set((recs || []).map(r => r.name));
+  for (const n of [...s]) if (!names.has(n)) s.delete(n);
+  return s;
+}
+
+function rerenderMainNow() {
+  state._lastRenderSig = null;
+  renderMain();
+}
+
+function toggleRecSel(ch, f, on) {
+  const s = recSelection(ch, getChannelRecs(ch));
+  const name = decodeURIComponent(f);
+  if (on) s.add(name); else s.delete(name);
+  rerenderMainNow();
+}
+
+function selectAllRecs(ch) {
+  const recs = getChannelRecs(ch);
+  const s = recSelection(ch, recs);
+  if (s.size === recs.length) s.clear(); else recs.forEach(r => s.add(r.name));
+  rerenderMainNow();
+}
+
+function clearRecSel(ch) {
+  recSelection(ch, getChannelRecs(ch)).clear();
+  rerenderMainNow();
+}
+
+function closeMoreMenus() {
+  document.querySelectorAll('.more-menu').forEach(m => {
+    m.hidden = true;
+    m.classList.remove('up');
+    m.previousElementSibling?.classList.remove('open');
+  });
+}
+
+function toggleMoreMenu(btn, ev) {
+  ev.stopPropagation();
+  const m = btn.nextElementSibling;
+  const wasOpen = !m.hidden;
+  closeMoreMenus();
+  if (wasOpen) return;
+  m.hidden = false;
+  btn.classList.add('open');
+  // Abre para cima quando não cabe embaixo (ex.: últimos itens da lista).
+  const r = btn.getBoundingClientRect();
+  const h = m.offsetHeight + 12;
+  if (window.innerHeight - r.bottom < h && r.top > h) m.classList.add('up');
+}
+document.addEventListener('click', closeMoreMenus);
+
+function moreMenuHtml(items) {
+  const body = items.filter(Boolean).map(it => it === '-'
+    ? '<hr>'
+    : `<button class="${it.danger ? 'danger' : ''}" ${it.disabled ? 'disabled' : ''} onclick="closeMoreMenus();${it.on}">${it.icon}&nbsp; ${it.label}${it.hint ? `<small>${it.hint}</small>` : ''}</button>`
+  ).join('');
+  return `<div class="more-wrap"><button class="icon-btn" title="Mais opções" onclick="toggleMoreMenu(this, event)">&#8943;</button><div class="more-menu" hidden>${body}</div></div>`;
+}
+
+function recordingRowHtml(chName, r, busy, selected) {
+  const chA = escapeHtml(chName);
+  const f = encArg(r.name);
+  const dis = busy ? 'disabled' : '';
+  const job = state.data?.job || {};
+  const transcribing = !r.transcribed && job.running && job.channel === chName && String(job.last_message || '').includes(r.stem);
+  const chips = [
+    r.transcribed
+      ? '<span class="badge badge-green">transcrito</span>'
+      : (transcribing ? '<span class="badge badge-amber">&#9679; transcrevendo…</span>' : '<span class="badge badge-dim">não transcrito</span>'),
+    (!r.clips_count && r.has_analysis) ? '<span class="badge badge-dim">analisado, sem clipes</span>' : '',
+    r.markers ? `<span class="badge badge-purple">&#9733; ${r.markers} ponto${r.markers > 1 ? 's' : ''} marcado${r.markers > 1 ? 's' : ''}</span>` : '',
+    r.timeline_pending ? '<span class="badge badge-amber">&#9679; preparando timeline…</span>' : '',
+  ].join('');
+  const trBtn = r.transcribed
+    ? `<button class="btn btn-sm is-done" title="Abrir a legenda (.srt). Para refazer, use o menu …" onclick="recAct('${chA}','${f}','open_srt')">&#10003; Transcrito</button>`
+    : `<button class="btn btn-sm" ${dis} onclick="recTranscribe('${chA}','${f}')">&#127897; Transcrever</button>`;
+  const cutBtn = r.clips_count
+    ? `<button class="btn btn-sm is-done" title="Ver em Clipes &amp; Analytics" onclick="switchTab('clips')">&#9986; ${r.clips_count} clipe${r.clips_count > 1 ? 's' : ''}</button>`
+    : `<button class="btn btn-sm" ${dis} onclick="recCut('${chA}','${f}')">&#9986; Gerar cortes</button>`;
+  const xmlBtn = `<button class="btn btn-primary btn-sm" ${dis} title="A IA escolhe os melhores trechos e monta a timeline (XML, DaVinci, CapCut). A gravação vai para Prontos p/ edição." onclick="recTimeline('${chA}','${f}')">&#129302; XML</button>`;
+  const menu = moreMenuHtml([
+    { icon: '&#9654;', label: 'Assistir vídeo', on: `recAct('${chA}','${f}','open')` },
+    { icon: '&#128194;', label: 'Abrir pasta', on: `openSubdir('${chA}','02_para_processar')` },
+    { icon: '&#128221;', label: 'Ver / editar transcrição', hint: '.srt', disabled: !r.transcribed, on: `recAct('${chA}','${f}','open_srt')` },
+    '-',
+    { icon: '&#8635;', label: 'Refazer transcrição', disabled: busy || !r.transcribed, on: `recRedo('${chA}','${f}','transcription')` },
+    { icon: '&#8635;', label: 'Refazer cortes', hint: 'apaga os atuais', disabled: busy || !(r.clips_count || r.has_analysis), on: `recRedo('${chA}','${f}','clips')` },
+    '-',
+    { icon: '&#128465;', label: 'Mover para descartados', disabled: busy, on: `recAct('${chA}','${f}','discard')` },
+    { icon: '&#10005;', label: 'Excluir gravação', danger: true, disabled: busy, on: `recAct('${chA}','${f}','delete')` },
+  ]);
+  const thumb = `/api/recordings/thumb?channel=${encodeURIComponent(chName)}&file=${encodeURIComponent(r.name)}`;
+  return `
+    <div class="rec-row ${selected ? 'sel' : ''}">
+      <input type="checkbox" ${selected ? 'checked' : ''} title="Selecionar para ações em grupo" onchange="toggleRecSel('${chA}','${f}', this.checked)">
+      <div class="rec-thumb">&#127916;<img src="${thumb}" alt="" loading="lazy" onerror="this.remove()">${r.duration ? `<small>${formatMmSs(r.duration)}</small>` : ''}</div>
+      <div style="min-width:0">
+        <div class="rec-name">${escapeHtml(recordingTitle(r.name))}</div>
+        <div class="rec-file" title="${escapeHtml(r.name)} · ${r.size_mb} MB">${escapeHtml(r.name)} · ${r.size_mb} MB</div>
+        <div class="rec-meta">${chips}</div>
+      </div>
+      <div class="rec-acts">${trBtn}${cutBtn}${xmlBtn}${menu}</div>
+    </div>`;
+}
+
+function loteTitle(l) {
+  const vids = l.videos || [];
+  if (!vids.length) return l.lote_id;
+  const first = recordingTitle(vids[0]);
+  return vids.length > 1 ? `${first} + ${vids.length - 1} gravação(ões)` : first;
+}
+
+function loteProcCardHtml(chName, l, busy) {
+  const chA = escapeHtml(chName);
+  const lid = escapeHtml(l.lote_id);
+  const meta = `<span>${l.videos_count} vídeo(s) · ${fmtDur(l.duration)}</span>`;
+  if (l.analyzing) {
+    return `
+      <div class="lote-card">
+        <div class="lote-ico" style="background:var(--amber-bg);color:var(--amber);">&#129302;</div>
+        <div class="lote-info">
+          <span class="lote-id" title="${lid}">${escapeHtml(loteTitle(l))}</span>
+          <span class="lote-meta">${meta}<span class="badge badge-amber">&#9679; IA escolhendo os trechos…</span>${clipsBadge(l)}</span>
+        </div>
+        <div class="lote-actions"><button class="btn btn-red btn-sm" onclick="cancelActiveJob()">&#10005; Cancelar</button></div>
+      </div>`;
+  }
+  const genBtn = l.has_decision
+    ? `<button class="btn btn-primary btn-sm" ${busy ? 'disabled' : ''} title="A IA já decidiu; falta só montar o XML" onclick="finalizeLote('${chA}','${lid}')">&#129302; Gerar XML</button>`
+    : `<button class="btn btn-primary btn-sm" ${busy ? 'disabled' : ''} onclick="autoAnalyzeAndFinalizeLote('${chA}','${lid}')">&#129302; Gerar XML</button>`;
+  return `
+    <div class="lote-card">
+      <div class="lote-ico" style="background:var(--amber-bg);color:var(--amber);">&#9203;</div>
+      <div class="lote-info">
+        <span class="lote-id" title="${lid}">${escapeHtml(loteTitle(l))}</span>
+        <span class="lote-meta">${meta}<span class="badge badge-amber">${l.has_decision ? 'decisão pronta, falta o XML' : 'aguardando a IA'}</span>${clipsBadge(l)}</span>
+      </div>
+      <div class="lote-actions">
+        ${genBtn}
+        ${moreMenuHtml([
+          { icon: '&#128194;', label: 'Abrir pasta', on: `openSubdir('${chA}','03_em_processamento/${lid}')` },
+          '-',
+          { icon: '&#8617;', label: 'Voltar para gravações', disabled: busy, on: `loteAct('${chA}','${lid}','revert')` },
+          { icon: '&#10005;', label: 'Excluir', danger: true, disabled: busy, on: `loteAct('${chA}','${lid}','delete')` },
+        ])}
+      </div>
+    </div>`;
+}
+
+function loteEdicaoCardHtml(chName, l, busy) {
+  const chA = escapeHtml(chName);
+  const lid = escapeHtml(l.lote_id);
+  const xmlName = (l.xml_files || [])[0] || '';
+  const hasEdl = (l.edl_files || []).length > 0;
+  const videosArg = encArg(JSON.stringify(l.videos || []));
+  return `
+    <div class="lote-wrap">
+      <div class="lote-card">
+        <div class="lote-ico" style="background:var(--green-bg);color:var(--green);">&#10003;</div>
+        <div class="lote-info">
+          <span class="lote-id" title="${lid}">${escapeHtml(loteTitle(l))}</span>
+          <span class="lote-meta">
+            <span>${l.videos_count} vídeo(s) · ${fmtDur(l.duration)}</span>
+            ${l.markers_count ? `<span class="badge badge-green">${l.markers_count} marcador${l.markers_count > 1 ? 'es' : ''}</span>` : ''}
+            ${clipsBadge(l)}
+            ${xmlName ? `<span>·</span><span class="lote-file">${escapeHtml(xmlName)}</span>` : '<span class="badge badge-dim">sem XML</span>'}
+          </span>
+        </div>
+        <div class="lote-actions">
+          <button class="icon-btn" title="Abrir pasta" onclick="openSubdir('${chA}','04_para_edicao/${lid}')">&#128194;</button>
+          <button class="btn btn-sm" ${busy ? 'disabled' : ''} onclick="cutLote('${chA}','${lid}')">&#9986; Cortar MP4s</button>
+          <div class="export-group" title="Exportar a timeline com os marcadores">
+            <span>Exportar</span>
+            <button class="x-pr ${xmlName ? 'done' : ''}" title="Premiere (XML) — abre a pasta do lote" onclick="openSubdir('${chA}','04_para_edicao/${lid}')">Pr</button>
+            <button class="x-da ${hasEdl ? 'done' : ''}" title="DaVinci Resolve (.edl)${hasEdl ? ' — já gerado' : ''}" onclick="exportTimelineLote('${chA}','${lid}','edl')">Da</button>
+            <button class="x-cc ${l.has_capcut ? 'done' : ''}" title="CapCut Desktop (JSON)${l.has_capcut ? ' — já gerado' : ''}" onclick="exportTimelineLote('${chA}','${lid}','capcut')">Cc</button>
+            <button class="x-srt ${l.has_srt ? 'done' : ''}" title="Legenda da timeline inteira (.srt), já sincronizada com o XML. No Premiere/DaVinci: importe e solte no início da timeline." onclick="loteAct('${chA}','${lid}','subtitle')">CC</button>
+          </div>
+          ${moreMenuHtml([
+            { icon: '&#128194;', label: 'Abrir pasta', on: `openSubdir('${chA}','04_para_edicao/${lid}')` },
+            { icon: '&#128221;', label: 'Ver resumo da IA', disabled: !l.resumo_exists, on: `loteAct('${chA}','${lid}','open_resumo')` },
+            { icon: '&#128172;', label: 'Legenda da timeline', hint: '.srt', on: `loteAct('${chA}','${lid}','subtitle')` },
+            '-',
+            { icon: '&#8635;', label: 'Refazer com a IA', disabled: busy, on: `redoTimeline('${chA}','${lid}','${videosArg}')` },
+            { icon: '&#8617;', label: 'Voltar para gravações', disabled: busy, on: `loteAct('${chA}','${lid}','revert')` },
+            '-',
+            { icon: '&#10005;', label: 'Excluir timeline', danger: true, disabled: busy, on: `loteAct('${chA}','${lid}','delete')` },
+          ])}
+        </div>
+      </div>
+    </div>`;
+}
+
+async function recAct(ch, f, action) {
+  const file = decodeURIComponent(f);
+  const confirms = {
+    discard: `Mover "${file}" para descartados?\n\nEla sai da lista, mas o arquivo continua na pasta 06 do canal.`,
+    delete: `Excluir "${file}" de vez?\n\nO vídeo e a transcrição serão apagados. Isso não pode ser desfeito.`,
+  };
+  if (confirms[action] && !confirm(confirms[action])) return;
+  try {
+    await api('/api/recordings/action', { method: 'POST', body: JSON.stringify({ channel: ch, file, action }) });
+    if (action === 'discard') showToast('Gravação movida para descartados.');
+    if (action === 'delete') showToast('Gravação excluída.');
+    if (!['open', 'open_srt'].includes(action)) await refreshState();
+  } catch (err) { showToast(err.message); }
+}
+
+async function recTranscribe(ch, f) {
+  await transcribeFiles(ch, [decodeURIComponent(f)]);
+}
+
+async function transcribeFiles(ch, files) {
+  try {
+    await api('/api/channel/transcribe-queue', { method: 'POST', body: JSON.stringify({ channel: ch, files }) });
+    showToast(`Transcrevendo ${files.length} gravação(ões)…`);
+    await refreshState();
+  } catch (err) { showToast(err.message); }
+}
+
+async function recCut(ch, f) {
+  await cutFiles(ch, [decodeURIComponent(f)]);
+}
+
+async function cutFiles(ch, files) {
+  try {
+    await api('/api/channel/analyze-clips', { method: 'POST', body: JSON.stringify({ channel: ch, files }) });
+    showToast(`Gerando cortes de ${files.length} gravação(ões)…`);
+    await refreshState();
+  } catch (err) { showToast(err.message); }
+}
+
+async function recTimeline(ch, f) {
+  await makeTimeline(ch, [decodeURIComponent(f)]);
+}
+
+async function makeTimeline(ch, files) {
+  try {
+    await api('/api/recordings/timeline', { method: 'POST', body: JSON.stringify({ channel: ch, files }) });
+    recSelection(ch, getChannelRecs(ch)).clear();
+    showToast('A IA está montando a timeline… ela aparece em Prontos p/ edição.');
+    await refreshState();
+  } catch (err) { showToast(err.message); }
+}
+
+async function recRedo(ch, f, what) {
+  const file = decodeURIComponent(f);
+  const msg = what === 'clips'
+    ? `Refazer os cortes de "${file}"?\n\nOs clipes atuais desta gravação (e a análise dela) serão apagados antes.`
+    : `Refazer a transcrição de "${file}"?\n\nA transcrição atual será apagada e o Whisper roda de novo.`;
+  if (!confirm(msg)) return;
+  try {
+    await api('/api/recordings/action', { method: 'POST', body: JSON.stringify({ channel: ch, file, action: what === 'clips' ? 'reset_clips' : 'reset_transcription' }) });
+    if (what === 'clips') await cutFiles(ch, [file]); else await transcribeFiles(ch, [file]);
+  } catch (err) { showToast(err.message); }
+}
+
+function selectedRecNames(ch) {
+  return [...recSelection(ch, getChannelRecs(ch))];
+}
+
+async function transcribeSelected(ch) {
+  const files = selectedRecNames(ch).filter(n => !getChannelRecs(ch).find(r => r.name === n)?.transcribed);
+  if (files.length) await transcribeFiles(ch, files);
+}
+
+async function cutSelected(ch) {
+  const files = selectedRecNames(ch);
+  if (files.length) await cutFiles(ch, files);
+}
+
+async function timelineSelected(ch) {
+  const files = selectedRecNames(ch);
+  if (files.length) await makeTimeline(ch, files);
+}
+
+async function loteAct(ch, lote, action) {
+  const confirms = {
+    revert: 'Desfazer esta timeline e devolver os vídeos para Gravações?\n\nO XML, a EDL, a legenda e o projeto do CapCut deste lote serão apagados. A transcrição é mantida.',
+    delete: 'Excluir esta timeline?\n\nA pasta do lote será apagada junto com os vídeos dela. Isso não pode ser desfeito.',
+  };
+  if (confirms[action] && !confirm(confirms[action])) return false;
+  try {
+    const res = await api('/api/lote/action', { method: 'POST', body: JSON.stringify({ channel: ch, lote, action }) });
+    if (action === 'revert') showToast(`${res.videos || 0} gravação(ões) de volta à lista.`);
+    if (action === 'delete') showToast('Timeline excluída.');
+    if (action === 'subtitle') showToast(res.markers ? `Legenda da timeline salva (${res.markers} falas).` : 'Legenda gerada, mas não há falas transcritas neste lote.');
+    if (action !== 'open_resumo') await refreshState();
+    return true;
+  } catch (err) { showToast(err.message); return false; }
+}
+
+async function redoTimeline(ch, lote, videosEnc) {
+  const videos = JSON.parse(decodeURIComponent(videosEnc) || '[]');
+  if (!confirm('Refazer esta timeline com a IA?\n\nO XML atual é apagado, os vídeos voltam para Gravações e a IA monta a timeline de novo.')) return;
+  try {
+    await api('/api/lote/action', { method: 'POST', body: JSON.stringify({ channel: ch, lote, action: 'revert' }) });
+    await makeTimeline(ch, videos);
+  } catch (err) { showToast(err.message); }
+}
+
+async function setTimelineMode(value) {
+  const ch = state.selectedChannel;
+  try {
+    await api('/api/settings', { method: 'POST', body: JSON.stringify({ channel: ch, modo_lote: value, modo_xml: value }) });
+    showToast(value === 'automatico'
+      ? `[${ch}] A timeline com IA será montada sozinha quando cada bloco fechar.`
+      : `[${ch}] Timeline com IA só quando você clicar em XML.`);
+    await refreshState();
+  } catch (err) { showToast(err.message); }
+}
+
 function renderMain() {
+
   const mainEl = document.getElementById('mainContent');
   const ch = getSelectedChannelObj();
 
@@ -2749,7 +3138,6 @@ function renderMain() {
   const isExample = (ch.url || '').toUpperCase().includes('EXEMPLO');
   const chAnalyzing = Boolean(state.data?.analyzing?.[ch.nome]);
   const jobRunning = Boolean(state.data?.job?.running) || chAnalyzing;
-  const chBusy = chAnalyzing || (Boolean(state.data?.job?.running) && state.data?.job?.channel === ch.nome);
   const c = ch.counts || {};
   const det = state.detailsCache[ch.nome];
 
@@ -2787,72 +3175,32 @@ function renderMain() {
   const recPct = ch.recording ? Math.min(100, (segPos / segDur) * 100) : 0;
   const trPct = fila > 0 ? Math.min(100, (transcritos / fila) * 100) : 0;
 
-  const lotesProcHtml = (ch.lotes_em_processamento || []).length
-    ? ch.lotes_em_processamento.map(l => `
-      <div class="lote-card">
-        <div class="lote-ico" style="background:var(--amber-bg);color:var(--amber);">&#129504;</div>
-        <div class="lote-info">
-          <span class="lote-id">${escapeHtml(l.lote_id)}</span>
-          <span class="lote-meta">
-            <span>${l.videos_count} bloco(s)</span>
-            ${loteDateLabel(l.lote_id) ? `<span>·</span><span>${loteDateLabel(l.lote_id)}</span>` : ''}
-            ${l.has_decision
-              ? '<span class="badge badge-green">decisão da IA pronta</span>'
-              : '<span class="badge badge-amber">● pronto para análise</span>'}
-          </span>
-        </div>
-        <div class="lote-actions">
-          <button class="icon-btn" title="Abrir pasta" onclick="openSubdir('${nomeEsc}','03_em_processamento/${escapeHtml(l.lote_id)}')">&#128194;</button>
-          <button class="btn btn-sm" ${jobRunning ? 'disabled' : ''} title="Extrai cortes MP4 a partir dos blocos deste lote" onclick="analyzeChannelClips('${nomeEsc}')">&#9986; Gerar cortes</button>
-          ${l.has_decision
-            ? `<button class="btn btn-ghost btn-sm" ${jobRunning ? 'disabled' : ''} onclick="finalizeLote('${nomeEsc}','${escapeHtml(l.lote_id)}')">Re-gerar XML</button>`
-            : ''}
-          <button class="btn btn-primary btn-sm" ${jobRunning ? 'disabled' : ''} onclick="autoAnalyzeAndFinalizeLote('${nomeEsc}','${escapeHtml(l.lote_id)}')">&#129302; Analisar com IA e gerar XML</button>
-        </div>
-      </div>
-    `).join('')
-    : '<div class="empty-line">Nenhum lote em análise no momento.</div>';
-
-  const lotesEdicaoHtml = (ch.lotes_edicao || []).length
-    ? ch.lotes_edicao.map(l => {
-      const xmlName = l.xml_files.length ? l.xml_files[0] : '';
-      const hasEdl = (l.edl_files || []).length > 0;
-      const hasCapcut = Boolean(l.has_capcut);
-      const lid = escapeHtml(l.lote_id);
-      return `
-        <div class="lote-wrap">
-          <div class="lote-card">
-            <div class="lote-ico" style="background:var(--green-bg);color:var(--green);">&#10003;</div>
-            <div class="lote-info">
-              <span class="lote-id">${lid}</span>
-              <span class="lote-meta">
-                <span>${l.videos_count} bloco(s)</span>
-                ${loteDateLabel(l.lote_id) ? `<span>·</span><span>${loteDateLabel(l.lote_id)}</span>` : ''}
-                ${xmlName ? `<span>·</span><span class="lote-file">${escapeHtml(xmlName)}</span>` : '<span class="badge badge-dim">sem XML</span>'}
-                ${l.cortes_count > 0 ? `<span class="badge badge-green">${l.cortes_count} corte(s) MP4</span>` : ''}
-              </span>
-            </div>
-            <div class="lote-actions">
-              <button class="icon-btn" title="Abrir pasta" onclick="openSubdir('${nomeEsc}','04_para_edicao/${lid}')">&#128194;</button>
-              <button class="btn btn-sm" ${jobRunning ? 'disabled' : ''} onclick="cutLote('${nomeEsc}','${lid}')">&#9986; Cortar MP4s</button>
-              <div class="export-group" title="Exportar a timeline com os marcadores">
-                <span>Exportar</span>
-                <button class="x-pr ${xmlName ? 'done' : ''}" title="Premiere (XML) — abre a pasta do lote" onclick="openSubdir('${nomeEsc}','04_para_edicao/${lid}')">Pr</button>
-                <button class="x-da ${hasEdl ? 'done' : ''}" title="DaVinci Resolve (.edl)${hasEdl ? ' — já gerado' : ''}" onclick="exportTimelineLote('${nomeEsc}','${lid}','edl')">Da</button>
-                <button class="x-cc ${hasCapcut ? 'done' : ''}" title="CapCut Desktop (JSON)${hasCapcut ? ' — já gerado' : ''}" onclick="exportTimelineLote('${nomeEsc}','${lid}','capcut')">Cc</button>
-              </div>
-            </div>
-          </div>
-          ${l.resumo_exists ? `
-            <details class="resumo-box">
-              <summary>Ver resumo do lote</summary>
-              <pre id="resumoPre_${lid}">Carregando...</pre>
-            </details>
-          ` : ''}
-        </div>
-      `;
-    }).join('')
-    : '<div class="empty-line">Nenhum lote pronto para edição ainda.</div>';
+  const tlBusy = Boolean(state.data?.timeline_busy?.[ch.nome]);
+  const busy = jobRunning || tlBusy;
+  const recs = ch.recordings || [];
+  const sel = recSelection(ch.nome, recs);
+  const selList = recs.filter(r => sel.has(r.name));
+  const selDur = selList.reduce((a, r) => a + (Number(r.duration) || 0), 0);
+  const recRowsHtml = recs.length
+    ? recs.map(r => recordingRowHtml(ch.nome, r, busy, sel.has(r.name))).join('')
+    : `<div class="empty-line">${ch.recording ? 'O bloco em gravação aparece aqui assim que fechar.' : 'Nenhuma gravação aguardando. Cada bloco aparece aqui quando a gravação o fecha.'}</div>`;
+  const lotesProc = ch.lotes_em_processamento || [];
+  const lotesEd = ch.lotes_edicao || [];
+  const prontosHtml = (lotesProc.length || lotesEd.length)
+    ? [...lotesProc.map(l => loteProcCardHtml(ch.nome, l, busy)), ...lotesEd.map(l => loteEdicaoCardHtml(ch.nome, l, busy))].join('')
+    : '<div class="empty-line">Nenhuma timeline ainda. Clique em <b>XML</b> numa gravação para a IA montar a timeline.</div>';
+  const nRecs = recs.length;
+  const nTr = recs.filter(r => r.transcribed).length;
+  const nCut = recs.filter(r => r.clips_count > 0).length;
+  const jobNow = state.data?.job || {};
+  const trRunning = Boolean(jobNow.running && jobNow.channel === ch.nome && ['transcrever', 'auto-whisper'].includes(String(jobNow.kind || '').toLowerCase()));
+  const nGerando = lotesProc.filter(l => l.analyzing).length || (tlBusy ? 1 : 0);
+  const nAguardando = lotesProc.filter(l => !l.analyzing).length;
+  const tlSub = [
+    lotesEd.length ? `pronta(s) p/ edição` : 'nenhuma pronta ainda',
+    nGerando ? `${nGerando} gerando` : '',
+    nAguardando ? `${nAguardando} aguardando IA` : '',
+  ].filter(Boolean).join(' · ');
 
   mainEl.classList.toggle('fill', state.activeTab === 'logs');
   const logCounts = countLogLevels();
@@ -2873,12 +3221,6 @@ function renderMain() {
         ${ch.recording
           ? `<button class="btn btn-red btn-sm" onclick="stopChannel('${nomeEsc}')">&#9632; Parar gravação</button>`
           : `<button class="btn btn-green btn-sm" ${(!ch.url || isExample) ? 'disabled' : ''} onclick="startChannel('${nomeEsc}')">&#9679; Gravar</button>`}
-        <div class="btn-group">
-          <button class="btn btn-sm" ${jobRunning || fila === 0 ? 'disabled' : ''} title="${fila === 0 ? 'Fila vazia' : 'Transcreve os blocos pendentes da fila'}" onclick="transcribeChannelQueue('${nomeEsc}')">&#127897; Transcrever</button>
-          <button class="btn btn-sm" ${jobRunning || (fila === 0 && emAnalise === 0) ? 'disabled' : ''} title="${(fila === 0 && emAnalise === 0) ? 'Nenhum vídeo na fila ou em lotes' : 'Gera cortes a partir da fila ou dos lotes em análise'}" onclick="analyzeChannelClips('${nomeEsc}')">&#9986; Gerar cortes</button>
-          <button class="btn btn-sm" ${jobRunning || fila === 0 ? 'disabled' : ''} title="${fila === 0 ? 'Fila vazia' : 'Prepara um lote para edição (Premiere, DaVinci, CapCut)'}" onclick="prepareChannel('${nomeEsc}')">&#128230; Preparar p/ Edição</button>
-        </div>
-        ${chBusy ? `<button class="btn btn-red btn-sm" onclick="cancelActiveJob()" title="Cancela a tarefa em execução deste canal (corte, transcrição, preparo…)">&#9940; Cancelar tarefa</button>` : ''}
         <button class="icon-btn" title="Configurar canal" onclick="openChannelDrawer()">&#9881;</button>
       </div>
     </div>
@@ -2900,18 +3242,18 @@ function renderMain() {
         </div>
       ` : ''}
 
-      <div class="pipeline">
+      <div class="pipeline" style="grid-template-columns:repeat(4,minmax(0,1fr));">
         <div class="stage">
-          <div class="stage-top"><span class="stage-ico" style="background:var(--red-bg);color:var(--red);">&#9679;</span>Gravação<button class="stage-open" title="Abrir 01_gravando" onclick="openSubdir('${nomeEsc}','01_gravando')">&#128194;</button></div>
-          <div class="stage-count">${c['01_gravando'] || 0}</div>
+          <div class="stage-top"><span class="stage-ico" style="background:var(--red-bg);color:var(--red);">&#9679;</span>Gravação<button class="stage-open" title="Abrir pasta das gravações" onclick="openSubdir('${nomeEsc}','02_para_processar')">&#128194;</button></div>
+          <div class="stage-count">${nRecs}</div>
           <div id="stageRecSub" class="stage-sub">${recStageText(ch)}</div>
           <div class="stage-bar"><i id="stageRecBar" style="width:${recPct}%;background:var(--red);"></i></div>
         </div>
         <div class="stage">
-          <div class="stage-top"><span class="stage-ico" style="background:var(--blue-bg);color:var(--blue);">&#127897;</span>Transcrição<button class="stage-open" title="Abrir 02_para_processar" onclick="openSubdir('${nomeEsc}','02_para_processar')">&#128194;</button></div>
-          <div class="stage-count click" title="Gerenciar blocos da fila" onclick="openQueueModal('${nomeEsc}')">${fila}</div>
-          <div class="stage-sub">${fila ? `na fila · ${transcritos} transcrito(s) · <a onclick="openQueueModal('${nomeEsc}')">gerenciar</a>` : 'fila vazia'}</div>
-          <div class="stage-bar"><i style="width:${trPct}%;background:var(--blue);"></i></div>
+          <div class="stage-top"><span class="stage-ico" style="background:var(--blue-bg);color:var(--blue);">&#127897;</span>Transcrição</div>
+          <div class="stage-count">${nTr}<small> / ${nRecs}</small></div>
+          <div class="stage-sub">${trRunning ? 'transcrevendo…' : (nRecs ? 'gravação(ões) transcrita(s)' : 'nada para transcrever')}</div>
+          <div class="stage-bar"><i class="${trRunning ? 'indet' : ''}" style="width:${nRecs ? Math.round(nTr / nRecs * 100) : 0}%;background:var(--blue);"></i></div>
           ${segHtml('modoTranscricaoSelect', modoTr, [
             ['automatico', 'Auto', 'Transcreve cada bloco assim que ele fecha'],
             ['manual', 'Manual', 'Só transcreve quando você clica em Transcrever ou Gerar cortes'],
@@ -2919,34 +3261,22 @@ function renderMain() {
           ])}
         </div>
         <div class="stage">
-          <div class="stage-top"><span class="stage-ico" style="background:var(--amber-bg);color:var(--amber);">&#129504;</span>Análise IA<button class="stage-open" title="Abrir 03_em_processamento" onclick="openSubdir('${nomeEsc}','03_em_processamento')">&#128194;</button></div>
-          <div class="stage-count">${emAnalise}</div>
-          <div class="stage-sub">${emAnalise ? 'lote(s) aguardando IA' : 'nenhum lote em análise'}</div>
-          <div class="stage-bar"><i style="width:${emAnalise ? 100 : 0}%;background:var(--amber);"></i></div>
-          ${segHtml('modoLoteSelect', modoLote, [
-            ['automatico', 'Auto', 'Prepara o lote p/ edição automaticamente quando o bloco fecha'],
-            ['manual', 'Manual', 'Só prepara quando você clica em Preparar p/ Edição'],
-          ])}
-        </div>
-        <div class="stage">
-          <div class="stage-top"><span class="stage-ico" style="background:var(--accent-bg);color:var(--accent-2);">&#128230;</span>Edição<button class="stage-open" title="Abrir 04_para_edicao" onclick="openSubdir('${nomeEsc}','04_para_edicao')">&#128194;</button></div>
-          <div class="stage-count">${emEdicao}</div>
-          <div class="stage-sub">${emEdicao ? 'pronto(s) p/ edição' : 'nenhum pronto p/ edição'}</div>
-          <div class="stage-bar"><i style="width:${emEdicao ? 100 : 0}%;background:var(--accent);"></i></div>
-          ${segHtml('modoXmlSelect', modoXml, [
-            ['automatico', 'Auto', 'Analisa com IA e gera o XML automaticamente ao preparar o lote'],
-            ['manual', 'Manual', 'Só gera o XML quando você clica em Analisar com IA'],
-          ])}
-        </div>
-        <div class="stage">
-          <div class="stage-top"><span class="stage-ico" style="background:var(--green-bg);color:var(--green);">&#9986;</span>Cortes<button class="stage-open" title="Abrir 05_cortes_extraidos" onclick="openSubdir('${nomeEsc}','05_cortes_extraidos')">&#128194;</button></div>
-          <div class="stage-count">${cortes}</div>
-          <div class="stage-sub">MP4s${descartados ? ` · <a onclick="openSubdir('${nomeEsc}','06_arquivo_descartados')">${descartados} descartado(s)</a>` : ''}</div>
-          <div class="stage-bar"><i style="width:${cortes ? 100 : 0}%;background:var(--green);"></i></div>
+          <div class="stage-top"><span class="stage-ico" style="background:var(--green-bg);color:var(--green);">&#9986;</span>Cortes<button class="stage-open" title="Abrir pasta dos cortes" onclick="openSubdir('${nomeEsc}','05_cortes_extraidos')">&#128194;</button></div>
+          <div class="stage-count click" title="Ver em Clipes &amp; Analytics" onclick="switchTab('clips')">${cortes}</div>
+          <div class="stage-sub">${chAnalyzing ? 'gerando cortes…' : `clipes · ${nCut} de ${nRecs} gravação(ões) cortada(s)`}</div>
+          <div class="stage-bar"><i class="${chAnalyzing ? 'indet' : ''}" style="width:${nRecs ? Math.round(nCut / nRecs * 100) : (cortes ? 100 : 0)}%;background:var(--green);"></i></div>
           ${segHtml('modoCorteSelect', modoCorte, [
             ['automatico', 'Auto', 'Analisa e corta os clipes automaticamente quando o bloco fecha'],
             ['manual', 'Manual', 'Só corta quando você clica em Gerar cortes'],
           ])}
+        </div>
+        <div class="stage">
+          <div class="stage-top"><span class="stage-ico" style="background:var(--accent-bg);color:var(--accent-2);">&#129302;</span>Timeline IA (XML)<button class="stage-open" title="Abrir pasta das timelines prontas" onclick="openSubdir('${nomeEsc}','04_para_edicao')">&#128194;</button></div>
+          <div class="stage-count">${lotesEd.length}</div>
+          <div class="stage-sub">${tlSub}</div>
+          <div class="stage-bar"><i class="${nGerando ? 'indet' : ''}" style="width:${lotesEd.length ? 100 : 0}%;background:var(--accent);"></i></div>
+          <div class="seg">${[['automatico', 'Auto', 'Monta a timeline com IA sozinho quando cada bloco fecha'], ['manual', 'Manual', 'Só monta quando você clica em XML']].map(([v, lb, tip]) =>
+            `<button class="${(modoLote === 'automatico' && modoXml === 'automatico') === (v === 'automatico') ? 'on' + (v === 'automatico' ? ' auto' : '') : ''}" title="${tip}" onclick="setTimelineMode('${v}')">${lb}</button>`).join('')}</div>
         </div>
       </div>
 
@@ -2966,7 +3296,7 @@ function renderMain() {
       </div>
 
       <div class="tabs-bar">
-        <button class="tab-btn ${state.activeTab === 'lotes' ? 'active' : ''}" onclick="switchTab('lotes')">Lotes &amp; Timelines ${(emAnalise + emEdicao + fila) ? `<span class="tab-n">${emAnalise + emEdicao + fila}</span>` : ''}</button>
+        <button class="tab-btn ${state.activeTab === 'lotes' ? 'active' : ''}" onclick="switchTab('lotes')">Gravações &amp; Timelines ${(nRecs + lotesProc.length + lotesEd.length) ? `<span class="tab-n">${nRecs + lotesProc.length + lotesEd.length}</span>` : ''}</button>
         <button class="tab-btn ${state.activeTab === 'clips' ? 'active' : ''}" onclick="switchTab('clips')">Clipes &amp; Analytics ${nClips ? `<span class="tab-n">${nClips}</span>` : ''}</button>
         <button class="tab-btn ${state.activeTab === 'estado' ? 'active' : ''}" onclick="switchTab('estado')">Diário da Live</button>
         <button class="tab-btn ${state.activeTab === 'logs' ? 'active' : ''}" onclick="switchTab('logs')">Log ao vivo ${logCounts.err ? `<span class="tab-n err">${logCounts.err} erro(s)</span>` : (logCounts.warn ? `<span class="tab-n warn">${logCounts.warn} aviso(s)</span>` : '')}</button>
@@ -2996,32 +3326,35 @@ function renderMain() {
           </div>
         ` : ''}
 
-        <div class="section-card">
+        <div class="section-card menus-ok">
           <div class="section-head">
-            <span class="section-title">Blocos na fila</span>
-            <span class="section-sub">02_para_processar${fila ? ` · ${fila} bloco(s)` : ''}</span>
+            <span class="section-title">Gravações</span>
+            <span class="section-sub">blocos gravados que ainda não viraram timeline</span>
             <div class="section-actions">
-              <button class="btn btn-ghost btn-sm" onclick="loadDetails('${nomeEsc}')" title="Recarregar a lista">&#8635; Atualizar</button>
-              <button class="btn btn-sm" ${fila === 0 ? 'disabled' : ''} onclick="openQueueModal('${nomeEsc}')">&#9776; Selecionar blocos</button>
+              ${recs.length > 1 ? `<button class="btn btn-ghost btn-sm" onclick="selectAllRecs('${nomeEsc}')">${sel.size === recs.length ? 'Desmarcar todas' : 'Selecionar todas'}</button>` : ''}
+              <button class="icon-btn" title="Abrir a pasta das gravações" onclick="openSubdir('${nomeEsc}','02_para_processar')">&#128194;</button>
             </div>
           </div>
-          <div id="filaArquivosBox"><div class="empty-line">Carregando...</div></div>
+          ${sel.size ? `
+            <div class="sel-bar">
+              <span>&#9745; <b>${sel.size} selecionada${sel.size > 1 ? 's' : ''}</b> · ${fmtDur(selDur)}</span>
+              <span class="grow"></span>
+              <button class="btn btn-ghost btn-sm" onclick="clearRecSel('${nomeEsc}')">Limpar seleção</button>
+              <button class="btn btn-sm" ${busy || selList.every(r => r.transcribed) ? 'disabled' : ''} onclick="transcribeSelected('${nomeEsc}')">&#127897; Transcrever</button>
+              <button class="btn btn-sm" ${busy ? 'disabled' : ''} onclick="cutSelected('${nomeEsc}')">&#9986; Gerar cortes</button>
+              <button class="btn btn-primary btn-sm" ${busy ? 'disabled' : ''} title="A IA escolhe os melhores trechos e monta uma timeline só com as gravações selecionadas" onclick="timelineSelected('${nomeEsc}')">&#129302; ${sel.size > 1 ? 'Juntar e gerar XML' : 'Gerar XML'}</button>
+            </div>` : ''}
+          ${recRowsHtml}
         </div>
 
-        <div class="section-card">
-          <div class="section-head">
-            <span class="section-title">Em análise</span>
-            <span class="section-sub">lotes aguardando a IA virar timeline</span>
-          </div>
-          ${lotesProcHtml}
-        </div>
+        ${nRecs ? '<div class="flow-hint">&#8595; ao clicar em <b>XML</b>, a IA escolhe os melhores trechos e a gravação desce para cá</div>' : ''}
 
-        <div class="section-card">
+        <div class="section-card menus-ok">
           <div class="section-head">
             <span class="section-title">Prontos p/ edição</span>
-            <span class="section-sub">Premiere · DaVinci · CapCut</span>
+            <span class="section-sub">timelines montadas pela IA · Premiere · DaVinci · CapCut</span>
           </div>
-          ${lotesEdicaoHtml}
+          ${prontosHtml}
         </div>
       </div>
 
@@ -3107,6 +3440,13 @@ function renderAll() {
   renderMain();
 }
 
+// Indicador de clipes já gerados para o lote (abre a aba Clipes & Analytics).
+function clipsBadge(l) {
+  const n = Number(l.clips_count ?? l.cortes_count) || 0;
+  if (!n) return '';
+  return `<span class="badge badge-clip" onclick="switchTab('clips')" title="Ver os clipes gerados em Clipes &amp; Analytics">&#9986; ${n} clipe${n > 1 ? 's' : ''}</span>`;
+}
+
 function switchTab(tab) {
   state.activeTab = tab;
   state._lastRenderSig = null;
@@ -3121,8 +3461,17 @@ async function refreshState() {
     const prevSelected = state.selectedChannel;
     const prevLogs = state.data?.logs;
     const prevJobRunning = Boolean(state.data?.job?.running);
+    const prevAnalyzing = Object.keys(state.data?.analyzing || {});
     const data = await api('/api/state');
     state.data = data;
+
+    // "Gerar cortes"/"Clipar" terminou: recarrega clipes, momentos e indicadores dos lotes.
+    for (const chName of prevAnalyzing) {
+      if (!data.analyzing?.[chName]) {
+        state._lastRenderSig = null;
+        loadClipsAndAnalytics(chName);
+      }
+    }
 
     if (!state.selectedChannel && data.canais.length) {
       const real = data.canais.find(c => !(c.url || '').toUpperCase().includes('EXEMPLO'));
@@ -3152,12 +3501,12 @@ async function refreshState() {
     const isUserInteracting = Boolean(
       activeEl && (
         activeEl.tagName === 'SELECT' ||
-        activeEl.tagName === 'INPUT' ||
+        (activeEl.tagName === 'INPUT' && activeEl.type !== 'checkbox') ||
         activeEl.tagName === 'TEXTAREA' ||
         (activeEl.id && activeEl.id.startsWith('selJogo')) ||
         (activeEl.closest && activeEl.closest('.modal-backdrop'))
       )
-    ) || Boolean(document.querySelector('.modal-backdrop.open')) || isPlayingClip;
+    ) || Boolean(document.querySelector('.modal-backdrop.open')) || isPlayingClip || Boolean(document.querySelector('.more-menu:not([hidden])'));
 
     if (data.app_version) {
       const verTxt = 'v' + data.app_version;
@@ -3180,7 +3529,9 @@ async function refreshState() {
       padroes: [data.padroes?.modo_transcricao, data.padroes?.modo_lote, data.padroes?.modo_xml, data.padroes?.modo_corte, data.padroes?.ai_backend],
       preTr: ch?.pre_transcribed_count,
       hasSegment: Boolean(ch?.current_segment),
-      lotes: [(ch?.lotes_em_processamento || []).map(l => l.lote_id + l.has_decision), (ch?.lotes_edicao || []).map(l => l.lote_id + (l.edl_files || []).length + l.has_capcut + l.cortes_count)],
+      lotes: [(ch?.lotes_em_processamento || []).map(l => l.lote_id + l.has_decision + l.clips_count + l.analyzing + l.duration), (ch?.lotes_edicao || []).map(l => l.lote_id + (l.edl_files || []).length + l.has_capcut + l.cortes_count + l.clips_count + l.has_srt + l.markers_count + l.duration)],
+      recs: (ch?.recordings || []).map(r => [r.name, r.duration, r.transcribed, r.clips_count, r.markers, r.timeline_pending]),
+      timelineBusy: JSON.stringify(data?.timeline_busy || {}),
       jogo: ch?.jogo,
       catDet: ch?.categoria_detectada,
       jobRunning: data?.job?.running,
@@ -3281,8 +3632,7 @@ async function prepareChannel(name) {
 async function autoAnalyzeAndFinalizeLote(name, loteId) {
   try {
     await api('/api/lote/auto-analyze', { method: 'POST', body: JSON.stringify({ channel: name, lote: loteId }) });
-    state.activeTab = 'logs';
-    showToast(`Análise de IA e geração do XML iniciadas para ${loteId}!`);
+    showToast('A IA está montando a timeline…');
     await refreshState();
   } catch (err) { showToast(err.message); }
 }
@@ -4083,7 +4433,7 @@ function closeQueueModal() {
 function renderQueueModalList() {
   const listEl = document.getElementById('queueModalList');
   if (!queueModalFiles.length) {
-    listEl.innerHTML = '<div style="color:var(--text-dim);font-size:12px;padding:16px;text-align:center;">Nenhum arquivo .mkv pendente na pasta 02_para_processar/.</div>';
+    listEl.innerHTML = '<div style="color:var(--text-dim);font-size:12px;padding:16px;text-align:center;">Nenhum bloco aguardando na fila.</div>';
     updateQueueCount();
     return;
   }
@@ -4669,7 +5019,7 @@ async function exportTimelineLote(chName, loteId, format) {
       method: 'POST',
       body: JSON.stringify({ channel: chName, lote: loteId, format }),
     });
-    showToast(`${label} pronto (${res.markers || 0} marcador(es))! Salvo em 04_para_edicao/${loteId}.`);
+    showToast(`${label} pronto (${res.markers || 0} marcador(es))! Salvo na pasta do lote ${loteId}.`);
     await refreshState();
   } catch (err) {
     showToast(`Erro ao exportar: ${err.message}`);
@@ -4779,7 +5129,7 @@ function buildClipGroups(clips) {
     g.hasSrt = Boolean(g.h?.clip.has_srt || g.v?.clip.has_srt);
     g.mtime = Math.max(g.h?.clip.mtime || 0, g.v?.clip.mtime || 0);
     g.sizeLabel = [g.h?.clip.size_mb, g.v?.clip.size_mb].filter(v => v != null).join(' + ');
-    g.blockStem = String(base.group || '').replace(/^cortes_/, '');
+    g.blockStem = String(base.group || '').replace(/^(cortes_|auto_)/, '');
   }
   list.sort((a, b) => (a.blockStem === b.blockStem ? (Number(a.num) || 0) - (Number(b.num) || 0) : b.mtime - a.mtime));
   return list;
@@ -4928,6 +5278,28 @@ function setMomentFilter(f) {
   renderAnalyticsSectionOnly();
 }
 
+async function clipMoment(i) {
+  const m = (state.momentRows || [])[i];
+  const ch = state.selectedChannel;
+  if (!m || !ch) return;
+  const key = `${m.stem}@${Math.round(m.segundo)}`;
+  state.clippingMoments.add(key);
+  renderAnalyticsSectionOnly();
+  try {
+    const res = await api('/api/clips/cut-moment', {
+      method: 'POST',
+      body: JSON.stringify({ channel: ch, stem: m.stem, segundo: m.segundo, descricao: m.descricao }),
+    });
+    showToast(res.message || 'Clipando momento...');
+    state.watchClipMoment = ch;
+    await refreshState();
+  } catch (err) {
+    state.clippingMoments.delete(key);
+    renderAnalyticsSectionOnly();
+    showToast(err.message);
+  }
+}
+
 function jumpToClipAt(stem, seg) {
   const clips = state.clipsCache[state.selectedChannel] || [];
   const groups = buildClipGroups(clips).filter(g => g.blockStem === stem && g.start != null);
@@ -4984,16 +5356,26 @@ function renderAnalyticsSectionOnly() {
     rows.push({ ...m, score: sc, desc, norm, rep: 1 });
   }
 
+  state.momentRows = [];
+  if (!state.clippingMoments) state.clippingMoments = new Set();
+  const busy = Boolean(state.data?.analyzing?.[chName]);
+  if (!busy) state.clippingMoments.clear();
   const momentosHtml = rows.length
     ? rows.map(m => {
         const t = MOMENT_TYPES[m.tipo] || { label: 'Momento', icon: '•', color: '#94a3b8' };
         const col = m.score >= 90 ? '#4ade80' : m.score >= 75 ? '#facc15' : '#94a3b8';
+        const i = state.momentRows.push({ stem: block.stem, segundo: Number(m.segundo) || 0, descricao: m.desc }) - 1;
+        const pending = state.clippingMoments.has(`${block.stem}@${Math.round(Number(m.segundo) || 0)}`);
+        const action = m.clipped
+          ? ''
+          : `<button class="btn btn-sm mom-clip-btn" ${pending || busy ? 'disabled' : ''} onclick="event.stopPropagation(); clipMoment(${i})" title="${busy ? 'Aguarde a tarefa em andamento terminar' : 'Gerar um clipe deste momento'}">${pending ? '⏳ Clipando' : '&#9986; Clipar'}</button>`;
         return `
           <div class="mom-row ${m.clipped ? 'clipped click' : ''}" ${m.clipped ? `onclick="jumpToClipAt('${escapeHtml(block.stem)}', ${Number(m.segundo) || 0})" title="Abrir o clipe gerado neste momento"` : `title="${escapeHtml(m.desc)}"`}>
             <span class="tm">${formatMmSs(m.segundo)}</span>
             <span class="mom-type" style="background:${t.color}1c;color:${t.color};" title="${escapeHtml(m.tipo || '')}">${t.icon} ${escapeHtml(t.label)}</span>
             <span class="ds">${m.clipped ? '<span class="cl">&#9986; CLIPE</span>' : ''}${escapeHtml(m.desc)}${m.rep > 1 ? `<span class="rep">×${m.rep} seguidos</span>` : ''}</span>
             <span class="mom-score">${Math.round(m.score)}<i><b style="width:${Math.min(100, m.score)}%;background:${col};"></b></i></span>
+            <span class="mom-act">${action}</span>
           </div>`;
       }).join('')
     : '<div class="empty-line">Nenhum momento com esse filtro.</div>';

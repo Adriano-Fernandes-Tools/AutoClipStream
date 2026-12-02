@@ -60,6 +60,11 @@ from config import (
     DEFAULT_TRANSCRIPTION_MODE,
     IS_FROZEN,
     PRE_TRANSCRICOES_DIRNAME,
+    channel_root_of,
+    channel_subdir,
+    pop_layout_migration_messages,
+    resolve_channel_subpath,
+    pre_transcription_paths,
     PROJECT_ROOT,
     SCRIPTS_DIR,
     SUBPROCESS_FLAGS,
@@ -68,6 +73,16 @@ from config import (
     close_existing_app_windows,
     detect_stream_category,
     get_live_status,
+    TaskCancelled,
+    check_cancelled,
+    set_thread_cancel_event,
+    BLOCK_ANALYSIS_FILENAME,
+    block_analysis_path,
+    block_clip_dirs_for_stem,
+    block_clips_dir,
+    channel_clips_roots,
+    find_block_analysis,
+    migrate_clip_layout,
     ensure_channel_structure,
     focus_existing_app_window,
     format_mmss,
@@ -525,10 +540,10 @@ def _list_untranscribed_queue_files(cfg: dict[str, Any] | None = None) -> list[P
         ).lower()
         if modo_tr != "automatico":
             continue
-        dir_fila = channel_dir / "02_para_processar"
+        dir_fila = channel_subdir(channel_dir, "02_para_processar")
         if not dir_fila.exists():
             continue
-        pre_dir = dir_fila / PRE_TRANSCRICOES_DIRNAME
+        pre_dir = channel_subdir(dir_fila.parent, "transcricoes")
         for p in sorted(dir_fila.iterdir()):
             if not p.is_file() or p.suffix.lower() not in VIDEO_EXTENSIONS:
                 continue
@@ -597,11 +612,7 @@ class AutoTranscribeWatcher:
                         snap = JOB_MGR.snapshot()
                         if snap.get("last_exit_code", 0) != 0:
                             for p in arquivos:
-                                pre_json = (
-                                    p.parent
-                                    / PRE_TRANSCRICOES_DIRNAME
-                                    / f"{p.stem}.json"
-                                )
+                                pre_json = channel_subdir(p.parent.parent, "transcricoes") / f"{p.stem}.json"
                                 if not pre_json.exists():
                                     key = str(p)
                                     self._failed_attempts[key] = (
@@ -631,9 +642,9 @@ def _resolve_transcript_json(mkv_path: Path, pre_dir: Path) -> Path | None:
         return candidate
 
     # 2 & 3. scan processing and editing batch folders
-    channel_dir = mkv_path.parent.parent  # canais/<canal>/
+    channel_dir = channel_root_of(mkv_path) or mkv_path.parent.parent  # canais/<canal>/
     for batch_root in ("03_em_processamento", "04_para_edicao"):
-        batch_base = channel_dir / batch_root
+        batch_base = channel_subdir(channel_dir, batch_root)
         if not batch_base.exists():
             continue
         for lote_dir in sorted(batch_base.iterdir(), reverse=True):
@@ -696,17 +707,28 @@ def _run_pre_transcribe_sync(
             creationflags=SUBPROCESS_FLAGS,
         )
         assert proc.stdout is not None
+        if cancel_ev is not None:
+            # O Whisper pode passar minutos sem imprimir nada: encerra o processo
+            # assim que o cancelamento chegar, sem esperar a próxima linha.
+            def _watch_cancel() -> None:
+                while proc.poll() is None:
+                    if cancel_ev.wait(0.5):
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                        return
+
+            threading.Thread(target=_watch_cancel, daemon=True, name="whisper-cancel-watch").start()
         for raw_line in proc.stdout:
             if cancel_ev is not None and cancel_ev.is_set():
-                try:
-                    proc.terminate()
-                except Exception:
-                    pass
-                return False
+                break
             line = raw_line.rstrip()
             if line:
                 append_log("WHISPER", line, channel=channel)
         rc = proc.wait()
+        if cancel_ev is not None and cancel_ev.is_set():
+            return False
         return rc == 0
     except Exception as exc:
         append_log("WHISPER", f"Aviso na transcrição Whisper: {exc}", channel=channel)
@@ -781,6 +803,43 @@ def _compute_clip_window(center: float, dur_video: float, clip_duration: float) 
 
 
 _ACTIVE_LOTE_ANALYSES: set[str] = set()
+# canal -> arquivos que o botão "XML" está preparando (preparar_lote -> IA -> XML).
+_TIMELINE_CHAIN: dict[str, list[str]] = {}
+# canal -> Event de cancelamento da geração de timeline (preparo encadeado + análise da IA).
+TIMELINE_CANCEL_EVENTS: dict[str, threading.Event] = {}
+
+
+def _channel_ai_config(channel: str) -> tuple[dict[str, Any], str]:
+    """Config efetiva do canal (padrões + canal) e o jogo resolvido."""
+    cfg = load_channels_config()
+    ch_config = dict(cfg.get("padroes", {}))
+    entry, _ = _find_channel_entry(channel)
+    if entry:
+        ch_config.update({k: v for k, v in entry.items() if v is not None})
+    jogo = str((entry or {}).get("jogo") or "auto").strip().lower()
+    url = str((entry or {}).get("url") or "")
+    if jogo in ("auto", "") and url:
+        try:
+            jogo = detect_stream_category(url).get("tag") or "geral"
+        except Exception:
+            jogo = "geral"
+    return ch_config, (jogo or "geral")
+
+
+def _reusable_analysis(channel: str, stem: str, has_transcript: bool) -> dict[str, Any] | None:
+    """Reaproveita o analise.json do bloco (Gerar cortes) se ele já considerou a transcrição."""
+    path = find_block_analysis(channel, stem)
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("momentos"), list):
+        return None
+    if has_transcript and not data.get("has_transcript"):
+        return None  # análise só de áudio (ou de versão antiga): refaz com a fala
+    return data
 
 
 def trigger_lote_ai_and_xml(channel: str, lote: str) -> tuple[bool, str]:
@@ -799,16 +858,29 @@ def trigger_lote_ai_and_xml(channel: str, lote: str) -> tuple[bool, str]:
         return True, f"Análise de IA do lote '{lote}' já está em andamento."
 
     _ACTIVE_LOTE_ANALYSES.add(lote_key)
+    cancel_ev = TIMELINE_CANCEL_EVENTS.get(safe_ch)
+    if cancel_ev is None or cancel_ev.is_set():
+        cancel_ev = threading.Event()
+        TIMELINE_CANCEL_EVENTS[safe_ch] = cancel_ev
 
     def _worker() -> None:
+        set_thread_cancel_event(cancel_ev)
         try:
             append_log("LOTE", f"Iniciando análise com IA do lote '{lote}' ({safe_ch})...", channel=safe_ch)
-            from auto_clip import analyze_block
+            from auto_clip import analyze_block, save_auto_markers
             from premiere_xml import probe_video
 
-            cfg = load_channels_config()
-            padroes = cfg.get("padroes", {})
+            padroes, resolved_jogo = _channel_ai_config(safe_ch)
             min_score = float(padroes.get("auto_clip_min_score", DEFAULT_AUTO_CLIP_SCORE))
+            if str(padroes.get("ai_backend", "")).strip().lower() == "llamacpp":
+                try:
+                    from llama_manager import ensure_llama_server_running, is_llama_server_healthy
+
+                    if not is_llama_server_healthy(timeout=1.0):
+                        append_log("LLAMA", "Iniciando IA Local (llama.cpp) automaticamente...", channel=safe_ch)
+                        ensure_llama_server_running(on_progress=lambda m: append_log("LLAMA", m, channel=safe_ch))
+                except Exception as llama_exc:
+                    append_log("LLAMA", f"Aviso ao iniciar llama.cpp automaticamente: {llama_exc}", channel=safe_ch)
 
             video_files = sorted(
                 p for p in lote_dir.iterdir()
@@ -826,6 +898,7 @@ def trigger_lote_ai_and_xml(channel: str, lote: str) -> tuple[bool, str]:
             total_descartados = 0
 
             for vpath in video_files:
+                check_cancelled()
                 tr_json = transcricoes_dir / f"{vpath.stem}.json"
                 duracao = 600.0
                 try:
@@ -833,10 +906,27 @@ def trigger_lote_ai_and_xml(channel: str, lote: str) -> tuple[bool, str]:
                 except Exception:
                     pass
 
-                manuais_deste = [m for m in manuais if m.get("bloco_arquivo") == vpath.name or m.get("bloco_stem") == vpath.stem]
+                manuais_deste = [
+                    m for m in manuais
+                    if m.get("arquivo") == vpath.name or m.get("bloco_arquivo") == vpath.name or m.get("bloco_stem") == vpath.stem
+                ]
 
-                append_log("LOTE", f"Analisando bloco: {vpath.name}...", channel=safe_ch)
-                analysis = analyze_block(safe_ch, vpath, tr_json, padroes)
+                has_tr = False
+                if tr_json.exists():
+                    try:
+                        has_tr = bool(json.loads(tr_json.read_text(encoding="utf-8")).get("segments"))
+                    except Exception:
+                        has_tr = False
+                analysis = _reusable_analysis(safe_ch, vpath.stem, has_tr)
+                if analysis is not None:
+                    append_log("LOTE", f"Reaproveitando a análise já feita do bloco: {vpath.name}", channel=safe_ch)
+                else:
+                    append_log("LOTE", f"Analisando bloco: {vpath.name}...", channel=safe_ch)
+                    analysis = analyze_block(safe_ch, vpath, tr_json if tr_json.exists() else None, padroes, jogo=resolved_jogo)
+                    try:
+                        save_auto_markers(safe_ch, vpath.stem, analysis)
+                    except Exception:
+                        pass
                 score = int(analysis.get("score", 0))
                 momentos = analysis.get("momentos", [])
 
@@ -883,6 +973,7 @@ def trigger_lote_ai_and_xml(channel: str, lote: str) -> tuple[bool, str]:
                         "cortes_descartados": [],
                     })
 
+            check_cancelled()
             decisao_payload = {
                 "resumo_rodada": f"Lote {lote} analisado automaticamente. {total_aprovados} bloco(s) aprovado(s), {total_descartados} descartado(s).",
                 "estado_atual_live": "Análise concluída com sucesso.",
@@ -894,11 +985,27 @@ def trigger_lote_ai_and_xml(channel: str, lote: str) -> tuple[bool, str]:
             append_log("LOTE", f"decisao_lote.json gerado ({total_aprovados} aprovados, {total_descartados} descartados). Disparando geração de XML do Premiere...", channel=safe_ch)
 
             args = ["--canal", safe_ch, "--lote", lote]
-            JOB_MGR.start_job("finalizar", safe_ch, "finalizar_lote.py", args)
+            ok_job, msg_job = JOB_MGR.start_job("finalizar", safe_ch, "finalizar_lote.py", args)
+            if not ok_job:
+                # Outra tarefa ocupando o JOB_MGR: espera liberar e tenta de novo.
+                for _ in range(1800):
+                    if cancel_ev.wait(1.0):
+                        raise TaskCancelled()
+                    if not JOB_MGR.snapshot()["running"]:
+                        ok_job, msg_job = JOB_MGR.start_job("finalizar", safe_ch, "finalizar_lote.py", args)
+                        if ok_job:
+                            break
+                if not ok_job:
+                    append_log("LOTE", f"Não foi possível gerar o XML do lote '{lote}': {msg_job}", channel=safe_ch)
+        except TaskCancelled:
+            append_log("LOTE", f"[AVISO] Geração da timeline do lote '{lote}' cancelada pelo usuário. O lote ficou aguardando IA.", channel=safe_ch)
         except Exception as exc:
             append_log("LOTE", f"Erro na auto-análise do lote '{lote}': {exc}", channel=safe_ch)
         finally:
+            set_thread_cancel_event(None)
             _ACTIVE_LOTE_ANALYSES.discard(lote_key)
+            if not any(k.startswith(f"{safe_ch}/") for k in _ACTIVE_LOTE_ANALYSES) and safe_ch not in _TIMELINE_CHAIN:
+                TIMELINE_CANCEL_EVENTS.pop(safe_ch, None)
 
     threading.Thread(target=_worker, daemon=True, name=f"auto-lote-analyze-{safe_ch}").start()
     return True, f"Análise de IA e geração de XML iniciadas para o lote '{lote}'."
@@ -962,7 +1069,7 @@ class AutoClipWatcher:
 
                     ch_paths = ensure_channel_structure(ch_name)
                     dir_fila = ch_paths["02_para_processar"]
-                    pre_dir = dir_fila / PRE_TRANSCRICOES_DIRNAME
+                    pre_dir = channel_subdir(dir_fila.parent, "transcricoes")
                     if not dir_fila.exists():
                         continue
 
@@ -1028,7 +1135,7 @@ class AutoClipWatcher:
                             if age < 60:
                                 continue
 
-                        marker_file = ch_paths["root"] / "marcadores_automaticos" / f"{mkv_path.stem}.json"
+                        marker_file = find_block_analysis(ch_name, mkv_path.stem) or block_analysis_path(ch_name, mkv_path.stem)
                         # Reanalize if: transcript is now available but the previous analysis was audio-only
                         # (text_score == 0 means Whisper hadn't run yet when the marker was written).
                         should_reanalyze = False
@@ -1041,11 +1148,7 @@ class AutoClipWatcher:
                             except Exception:
                                 pass
 
-                        out_base_check = (
-                            Path(custom_output) / ch_name / "clips_automaticos"
-                            if custom_output
-                            else ch_paths["05_cortes_extraidos"] / f"auto_{mkv_path.stem}"
-                        )
+                        out_base_check = block_clips_dir(ch_name, mkv_path.stem)
                         has_clips = out_base_check.exists() and any(out_base_check.glob("*.mp4"))
 
                         if should_reanalyze:
@@ -1094,10 +1197,7 @@ class AutoClipWatcher:
                         # O score global e um indicador; os picos individuais ja foram filtrados em auto_clip.py.
                         best_m_score = max((float(m.get("score", 0)) for m in momentos), default=0.0)
                         if momentos and best_m_score >= min_score / 2:
-                            if custom_output:
-                                out_base = Path(custom_output) / ch_name / "clips_automaticos"
-                            else:
-                                out_base = ch_paths["05_cortes_extraidos"] / f"auto_{mkv_path.stem}"
+                            out_base = block_clips_dir(ch_name, mkv_path.stem)
                             out_base.mkdir(parents=True, exist_ok=True)
 
                             try:
@@ -1152,26 +1252,145 @@ class AutoClipWatcher:
 AUTO_CLIP = AutoClipWatcher()
 
 
+def _count_lote_clips(lote_dir: Path, dir_cortes: Path) -> int:
+    """Clipes MP4 já gerados para um lote: cortes do lote + cortes de cada bloco dele."""
+    total = 0
+    cands = [dir_cortes / lote_dir.name]
+    try:
+        # 05_cortes_extraidos/<bloco>/ (+ nomes antigos cortes_<bloco> e auto_<bloco>).
+        cands += [
+            dir_cortes / f"{prefix}{p.stem}"
+            for p in lote_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS
+            for prefix in ("", "cortes_", "auto_")
+        ]
+    except OSError:
+        pass
+    for d in cands:
+        if d.is_dir():
+            total += sum(1 for p in d.glob("*.mp4") if "_9x16" not in p.stem.lower())
+    return total
+
+
+_DURATION_CACHE: dict[str, tuple[float, float | None]] = {}
+
+
+def _video_duration_cached(p: Path) -> float | None:
+    """Duração do vídeo via ffprobe, com cache por mtime (a lista é lida a cada polling)."""
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    key = str(p)
+    hit = _DURATION_CACHE.get(key)
+    if hit is not None and hit[0] == st.st_mtime:
+        return hit[1]
+    if time.time() - st.st_mtime < 5.0:
+        return None  # ainda sendo escrito/movido
+    dur: float | None = None
+    try:
+        from premiere_xml import probe_video
+
+        dur = round(float(probe_video(p)["duration"]), 1)
+    except Exception:
+        dur = None
+    _DURATION_CACHE[key] = (st.st_mtime, dur)
+    return dur
+
+
+def _videos_of(folder: Path) -> list[Path]:
+    try:
+        return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
+    except OSError:
+        return []
+
+
+def _count_block_clips(channel: str, stem: str) -> int:
+    total = 0
+    for d in block_clip_dirs_for_stem(channel, stem):
+        if d.is_dir():
+            total += sum(1 for p in d.glob("*.mp4") if "_9x16" not in p.stem.lower())
+    return total
+
+
+def _scan_channel_recordings(channel: str, channel_dir: Path) -> list[dict[str, Any]]:
+    """Gravações ainda sem timeline (02_para_processar) com o status de cada uma."""
+    dir_fila = channel_subdir(channel_dir, "02_para_processar")
+    pre_dir = channel_subdir(dir_fila.parent, "transcricoes")
+    markers_by_file: dict[str, int] = {}
+    try:
+        for mm in load_manual_markers(channel):
+            arq = str(mm.get("arquivo") or "").strip()
+            if arq:
+                markers_by_file[arq] = markers_by_file.get(arq, 0) + 1
+    except Exception:
+        pass
+    pending = set(_TIMELINE_CHAIN.get(channel) or [])
+    out: list[dict[str, Any]] = []
+    for p in _videos_of(dir_fila):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        out.append(
+            {
+                "name": p.name,
+                "stem": p.stem,
+                "size_mb": round(st.st_size / (1024 * 1024), 1),
+                "duration": _video_duration_cached(p),
+                "transcribed": (pre_dir / f"{p.stem}.json").exists(),
+                "clips_count": _count_block_clips(channel, p.stem),
+                "has_analysis": find_block_analysis(channel, p.stem) is not None,
+                "markers": markers_by_file.get(p.name, 0),
+                "timeline_pending": p.name in pending,
+            }
+        )
+    return out
+
+
+def _lote_videos_info(lote_dir: Path) -> tuple[list[str], float]:
+    names: list[str] = []
+    total = 0.0
+    for v in _videos_of(lote_dir):
+        names.append(v.name)
+        total += _video_duration_cached(v) or 0.0
+    return names, round(total, 1)
+
+
 def _scan_channel_lotes(channel_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Lê os lotes em 03_em_processamento/ e 04_para_edicao/ de um canal."""
     lotes_proc: list[dict[str, Any]] = []
-    dir_proc = channel_dir / "03_em_processamento"
+    ch_name = channel_dir.name
+    job = JOB_MGR.snapshot()
+    job_on_channel = bool(job.get("running")) and job.get("channel") == ch_name
+    dir_cortes = channel_subdir(channel_dir, "05_cortes_extraidos")
+    dir_proc = channel_subdir(channel_dir, "03_em_processamento")
     if dir_proc.exists():
         for lote_dir in sorted(dir_proc.iterdir(), reverse=True):
             if not lote_dir.is_dir():
                 continue
+            has_decision = (lote_dir / "decisao_lote.json").exists()
+            names, total_dur = _lote_videos_info(lote_dir)
+            analyzing = (
+                f"{ch_name}/{lote_dir.name}" in _ACTIVE_LOTE_ANALYSES
+                or (has_decision and job_on_channel and job.get("kind") == "finalizar")
+                or (not has_decision and ch_name in _TIMELINE_CHAIN and job_on_channel)
+            )
             lotes_proc.append(
                 {
                     "lote_id": lote_dir.name,
-                    "videos_count": _count_videos(lote_dir),
-                    "has_decision": (lote_dir / "decisao_lote.json").exists(),
+                    "videos_count": len(names),
+                    "videos": names,
+                    "duration": total_dur,
+                    "has_decision": has_decision,
                     "has_pacote": (lote_dir / "_pacote_ia.md").exists(),
+                    "clips_count": _count_lote_clips(lote_dir, dir_cortes),
+                    "analyzing": analyzing,
                 }
             )
 
     lotes_edicao: list[dict[str, Any]] = []
-    dir_edicao = channel_dir / "04_para_edicao"
-    dir_cortes = channel_dir / "05_cortes_extraidos"
+    dir_edicao = channel_subdir(channel_dir, "04_para_edicao")
     if dir_edicao.exists():
         for lote_dir in sorted(dir_edicao.iterdir(), reverse=True):
             if not lote_dir.is_dir():
@@ -1180,15 +1399,29 @@ def _scan_channel_lotes(channel_dir: Path) -> tuple[list[dict[str, Any]], list[d
             edls = sorted(p.name for p in lote_dir.glob("*.edl"))
             has_capcut = (lote_dir / f"capcut_draft_{lote_dir.name}" / "draft_content.json").exists()
             cortes_lote_dir = dir_cortes / lote_dir.name
+            names, total_dur = _lote_videos_info(lote_dir)
+            markers_total = 0
+            dec_hist = channel_subdir(channel_dir, "_historico_lotes") / lote_dir.name / "decisao_lote.json"
+            if dec_hist.exists():
+                try:
+                    dec = json.loads(dec_hist.read_text(encoding="utf-8"))
+                    markers_total = sum(len(b.get("marcadores") or []) for b in dec.get("blocos") or [] if b.get("arquivo") in names)
+                except Exception:
+                    markers_total = 0
             lotes_edicao.append(
                 {
                     "lote_id": lote_dir.name,
-                    "videos_count": _count_videos(lote_dir),
+                    "videos_count": len(names),
+                    "videos": names,
+                    "duration": total_dur,
+                    "markers_count": markers_total,
+                    "has_srt": (lote_dir / f"{ch_name}_{lote_dir.name}_legenda.srt").exists(),
                     "xml_files": xmls,
                     "edl_files": edls,
                     "has_capcut": has_capcut,
                     "resumo_exists": (lote_dir / "resumo_lote.md").exists(),
                     "cortes_count": _count_videos(cortes_lote_dir),
+                    "clips_count": _count_lote_clips(lote_dir, dir_cortes),
                 }
             )
 
@@ -1231,18 +1464,18 @@ def build_state_payload() -> dict[str, Any]:
         channel_dir = base_canais / name
 
         counts = {
-            "01_gravando": _count_videos(channel_dir / "01_gravando"),
-            "02_para_processar": _count_videos(channel_dir / "02_para_processar"),
-            "03_em_processamento": _count_dirs(channel_dir / "03_em_processamento"),
-            "04_para_edicao": _count_dirs(channel_dir / "04_para_edicao"),
-            "05_cortes_extraidos": _count_videos(channel_dir / "05_cortes_extraidos", recursive=True),
-            "06_arquivo_descartados": _count_dirs(channel_dir / "06_arquivo_descartados"),
+            "01_gravando": _count_videos(channel_subdir(channel_dir, "01_gravando")),
+            "02_para_processar": _count_videos(channel_subdir(channel_dir, "02_para_processar")),
+            "03_em_processamento": _count_dirs(channel_subdir(channel_dir, "03_em_processamento")),
+            "04_para_edicao": _count_dirs(channel_subdir(channel_dir, "04_para_edicao")),
+            "05_cortes_extraidos": _count_videos(channel_subdir(channel_dir, "05_cortes_extraidos"), recursive=True),
+            "06_arquivo_descartados": _count_dirs(channel_subdir(channel_dir, "06_arquivo_descartados")),
         }
         lotes_proc, lotes_edicao = _scan_channel_lotes(channel_dir)
         recording, rec_since = RECORDER_MGR.is_recording(name)
 
-        dir_fila = channel_dir / "02_para_processar"
-        pre_dir = dir_fila / PRE_TRANSCRICOES_DIRNAME
+        dir_fila = channel_subdir(channel_dir, "02_para_processar")
+        pre_dir = channel_subdir(dir_fila.parent, "transcricoes")
         pre_count = 0
         if dir_fila.exists() and pre_dir.exists():
             pre_count = sum(
@@ -1323,6 +1556,7 @@ def build_state_payload() -> dict[str, Any]:
                 "counts": counts,
                 "lotes_em_processamento": lotes_proc,
                 "lotes_edicao": lotes_edicao,
+                "recordings": _scan_channel_recordings(name, channel_dir),
             }
         )
 
@@ -1368,6 +1602,10 @@ def build_state_payload() -> dict[str, Any]:
         "job": JOB_MGR.snapshot(),
         "analyzing": {
             ch: {"cancelling": ev.is_set()} for ch, ev in list(ANALYZE_CANCEL_EVENTS.items())
+        },
+        "timeline_busy": {
+            ch: {"cancelling": bool(TIMELINE_CANCEL_EVENTS.get(ch) and TIMELINE_CANCEL_EVENTS[ch].is_set())}
+            for ch in {*(_TIMELINE_CHAIN.keys()), *(k.split("/", 1)[0] for k in list(_ACTIVE_LOTE_ANALYSES))}
         },
         "logs": get_logs_payload([c["nome"] for c in canais_out], 150),
         "server_info": {
@@ -1513,7 +1751,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                     return
                 safe = sanitize_channel_name(raw_ch)
                 channel_dir = get_canais_dir() / safe
-                estado_path = channel_dir / "estado_live.md"
+                estado_path = channel_dir / "_sistema" / "estado_live.md"
                 estado_text = (
                     estado_path.read_text(encoding="utf-8")
                     if estado_path.exists()
@@ -1521,8 +1759,8 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 )
 
                 fila_arquivos: list[dict[str, Any]] = []
-                dir_fila = channel_dir / "02_para_processar"
-                pre_dir = dir_fila / PRE_TRANSCRICOES_DIRNAME
+                dir_fila = channel_subdir(channel_dir, "02_para_processar")
+                pre_dir = channel_subdir(dir_fila.parent, "transcricoes")
                 if dir_fila.exists():
                     for p in sorted(dir_fila.iterdir()):
                         if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS:
@@ -1537,7 +1775,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                             )
 
                 resumos: list[dict[str, str]] = []
-                dir_edicao = channel_dir / "04_para_edicao"
+                dir_edicao = channel_subdir(channel_dir, "04_para_edicao")
                 if dir_edicao.exists():
                     for lote_dir in sorted(dir_edicao.iterdir(), reverse=True)[:8]:
                         if not lote_dir.is_dir():
@@ -1636,6 +1874,10 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 self._handle_channel_frame(qs)
                 return
 
+            if path == "/api/recordings/thumb":
+                self._handle_recording_thumb(urllib.parse.parse_qs(parsed.query))
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint não encontrado."})
         except Exception as exc:
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
@@ -1701,6 +1943,18 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/clips/render-vertical":
                 self._handle_clips_render_vertical(body)
+                return
+            if path == "/api/recordings/timeline":
+                self._handle_recordings_timeline(body)
+                return
+            if path == "/api/recordings/action":
+                self._handle_recording_action(body)
+                return
+            if path == "/api/lote/action":
+                self._handle_lote_action(body)
+                return
+            if path == "/api/clips/cut-moment":
+                self._handle_clip_moment(body)
                 return
             if path == "/api/channel/estado":
                 self._handle_save_estado(body)
@@ -2133,6 +2387,8 @@ class StreamAppHandler(BaseHTTPRequestHandler):
 
         def _worker() -> None:
             append_log("AUTO-CLIP", f"Iniciando análise manual de cortes para '{channel}'...", channel=channel)
+            # FFmpeg/análises consultam este Event e são interrompidos ao cancelar.
+            set_thread_cancel_event(cancel_ev)
             try:
                 from auto_clip import analyze_block, save_auto_markers
                 from cortar_marcadores import _cortar_trecho, _slugify
@@ -2155,7 +2411,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
 
                 ch_paths = ensure_channel_structure(channel)
                 dir_fila = ch_paths["02_para_processar"]
-                pre_dir = dir_fila / PRE_TRANSCRICOES_DIRNAME
+                pre_dir = channel_subdir(dir_fila.parent, "transcricoes")
                 if not dir_fila.exists():
                     append_log("AUTO-CLIP", f"Pasta 02_para_processar não encontrada em {channel}.", channel=channel)
                     return
@@ -2249,10 +2505,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                     # Ordena por score para pegar os melhores primeiro.
                     best_m_score = max((float(m.get("score", 0)) for m in momentos), default=0.0)
                     if momentos and best_m_score >= min_score / 2:
-                        if custom_output:
-                            out_base = Path(custom_output) / channel / "clips_extraidos"
-                        else:
-                            out_base = ch_paths["05_cortes_extraidos"] / f"cortes_{mkv_path.stem}"
+                        out_base = block_clips_dir(channel, mkv_path.stem)
                         out_base.mkdir(parents=True, exist_ok=True)
 
                         cortes_bloco = 0
@@ -2298,13 +2551,90 @@ class StreamAppHandler(BaseHTTPRequestHandler):
 
                 if not cancel_ev.is_set():
                     append_log("AUTO-CLIP", f"Finalizada análise de {channel}. Total de {cortes_total} clip(s) extraído(s).", channel=channel)
+                else:
+                    append_log("AUTO-CLIP", f"[AVISO] Geração de cortes cancelada pelo usuário ({cortes_total} clip(s) já salvos).", channel=channel)
+            except TaskCancelled:
+                append_log("AUTO-CLIP", "[AVISO] Geração de cortes cancelada pelo usuário.", channel=channel)
             except Exception as exc:
                 append_log("AUTO-CLIP", f"Erro na análise de cortes: {exc}", channel=channel)
             finally:
+                set_thread_cancel_event(None)
                 ANALYZE_CANCEL_EVENTS.pop(channel, None)
 
         threading.Thread(target=_worker, daemon=True, name="manual-clip-analysis").start()
         self._send_json(HTTPStatus.OK, {"ok": True, "message": f"Análise de cortes iniciada para '{channel}'."})
+
+    def _handle_clip_moment(self, body: dict[str, Any]) -> None:
+        """Corta um único momento detectado (botão "Clipar" em Momentos detectados)."""
+        channel = sanitize_channel_name(str(body.get("channel") or ""))
+        stem = Path(str(body.get("stem") or "")).stem
+        try:
+            center = max(0.0, float(body.get("segundo")))
+        except (TypeError, ValueError):
+            center = -1.0
+        if not channel or not stem or center < 0:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Informe 'channel', 'stem' e 'segundo'."})
+            return
+        if channel in ANALYZE_CANCEL_EVENTS:
+            self._send_json(HTTPStatus.CONFLICT, {"error": "Já existe uma geração de cortes em andamento neste canal."})
+            return
+
+        ch_paths = ensure_channel_structure(channel)
+        src: Path | None = None
+        for key in ("02_para_processar", "03_em_processamento", "04_para_edicao"):
+            base = ch_paths[key]
+            if not base.exists():
+                continue
+            for cand in base.rglob(f"{stem}.*"):
+                if cand.is_file() and cand.suffix.lower() in VIDEO_EXTENSIONS:
+                    src = cand
+                    break
+            if src:
+                break
+        if src is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Vídeo original do bloco '{stem}' não foi encontrado (pode ter sido apagado)."})
+            return
+
+        descricao = str(body.get("descricao") or "").strip()
+        cancel_ev = threading.Event()
+        ANALYZE_CANCEL_EVENTS[channel] = cancel_ev
+
+        def _worker() -> None:
+            set_thread_cancel_event(cancel_ev)
+            try:
+                from cortar_marcadores import _cortar_trecho, _slugify
+                from premiere_xml import probe_video
+
+                entry, cfg = _find_channel_entry(channel)
+                padroes = cfg.get("padroes", {})
+                out_base = block_clips_dir(channel, stem)
+                out_base.mkdir(parents=True, exist_ok=True)
+
+                clip_dur = max(10.0, min(120.0, float((entry or {}).get("duracao_corte_segundos") or padroes.get("duracao_corte_segundos", 30))))
+                dur_video = float(probe_video(src)["duration"])
+                inicio, dur_corte = _compute_clip_window(center, dur_video, clip_dur)
+                if dur_corte <= 2.0:
+                    append_log("AUTO-CLIP", f"Momento em {format_mmss(center)} fora da duração do vídeo.", channel=channel)
+                    return
+                idx = len(list(out_base.glob("*.mp4"))) + 1
+                slug = _slugify(descricao or f"momento_{int(center)}s", max_len=36)
+                clip_file = out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4"
+                append_log("AUTO-CLIP", f"Clipando momento {format_mmss(center)} de {src.name}...", channel=channel)
+                _cortar_trecho(src, clip_file, inicio, dur_corte, modo_copia=False, encoder="auto", channel=channel)
+                pre_dir = (src.parent / "transcricoes") if src.parent.parent in (ch_paths["03_em_processamento"], ch_paths["04_para_edicao"]) else ch_paths["transcricoes"]
+                srt_ok = _write_clip_srt(src, pre_dir, inicio, dur_corte, clip_file)
+                lbl = "★ Clip e legenda (.srt) salvos" if srt_ok else "★ Clip salvo (sem transcrição)"
+                append_log("AUTO-CLIP", f"{lbl}: {clip_file.name}", channel=channel)
+            except TaskCancelled:
+                append_log("AUTO-CLIP", "[AVISO] Corte do momento cancelado pelo usuário.", channel=channel)
+            except Exception as exc:
+                append_log("AUTO-CLIP", f"Erro ao clipar momento: {exc}", channel=channel)
+            finally:
+                set_thread_cancel_event(None)
+                ANALYZE_CANCEL_EVENTS.pop(channel, None)
+
+        threading.Thread(target=_worker, daemon=True, name="clip-moment").start()
+        self._send_json(HTTPStatus.OK, {"ok": True, "message": f"Clipando momento {format_mmss(center)}..."})
 
     def _handle_record_start(self, body: dict[str, Any]) -> None:
         if body.get("all"):
@@ -2402,6 +2732,245 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             return
         self._send_json(HTTPStatus.OK, {"ok": True, "message": msg})
 
+    # ---------- Gravações (lista principal) e timelines ----------
+
+    def _channel_busy_reason(self, channel: str) -> str:
+        job = JOB_MGR.snapshot()
+        if job.get("running") and job.get("channel") == channel:
+            return f"Aguarde a tarefa em andamento ({job.get('kind')})."
+        if channel in ANALYZE_CANCEL_EVENTS:
+            return "Aguarde a geração de cortes terminar."
+        if channel in _TIMELINE_CHAIN or any(k.startswith(f"{channel}/") for k in _ACTIVE_LOTE_ANALYSES):
+            return "Aguarde a geração da timeline terminar."
+        return ""
+
+    def _handle_recordings_timeline(self, body: dict[str, Any]) -> None:
+        """Botão "XML": prepara um lote com as gravações escolhidas e já chama a IA + XML."""
+        channel = sanitize_channel_name(str(body.get("channel") or ""))
+        files = [Path(str(f)).name for f in (body.get("files") or []) if str(f).strip()]
+        if not channel or not files:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Informe 'channel' e 'files'."})
+            return
+        fila = ensure_channel_structure(channel)["02_para_processar"]
+        files = [f for f in files if (fila / f).is_file() and Path(f).suffix.lower() in VIDEO_EXTENSIONS]
+        if not files:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Gravação não encontrada (ela pode já ter virado timeline)."})
+            return
+        if channel in _TIMELINE_CHAIN:
+            self._send_json(HTTPStatus.CONFLICT, {"error": "Já existe uma timeline sendo gerada neste canal."})
+            return
+        ok, msg = JOB_MGR.start_job(
+            "preparar", channel, "preparar_lote.py", ["--canal", channel, "--sem-frames", "--arquivos", *files]
+        )
+        if not ok:
+            self._send_json(HTTPStatus.CONFLICT, {"error": msg})
+            return
+
+        cancel_ev = threading.Event()
+        TIMELINE_CANCEL_EVENTS[channel] = cancel_ev
+        _TIMELINE_CHAIN[channel] = list(files)
+        append_log("LOTE", f"Gerando timeline com IA de {len(files)} gravação(ões): {', '.join(files)}", channel=channel)
+
+        def _chain() -> None:
+            lote_id = ""
+            try:
+                time.sleep(0.5)
+                while JOB_MGR.snapshot().get("running"):
+                    if cancel_ev.wait(0.5) and JOB_MGR.snapshot().get("kind") == "preparar":
+                        JOB_MGR.cancel_job()
+                if cancel_ev.is_set():
+                    append_log("LOTE", "[AVISO] Geração da timeline cancelada antes da análise da IA.", channel=channel)
+                    return
+                snap = JOB_MGR.snapshot()
+                dir_proc = ensure_channel_structure(channel)["03_em_processamento"]
+                for lote_dir in sorted(dir_proc.iterdir(), reverse=True) if dir_proc.exists() else []:
+                    if lote_dir.is_dir() and (lote_dir / files[0]).exists() and not (lote_dir / "decisao_lote.json").exists():
+                        lote_id = lote_dir.name
+                        break
+                if not lote_id:
+                    append_log("LOTE", f"Não foi possível preparar o lote (código {snap.get('last_exit_code')}). Veja o log acima.", channel=channel)
+                    return
+                if snap.get("last_exit_code") not in (0, None):
+                    append_log(
+                        "LOTE",
+                        "[AVISO] O preparo do lote falhou (veja o erro acima). Ele ficou em Prontos p/ edição "
+                        "aguardando a IA: use Gerar XML para tentar de novo ou Voltar para gravações.",
+                        channel=channel,
+                    )
+                    return
+                ok_t, msg_t = trigger_lote_ai_and_xml(channel, lote_id)
+                if not ok_t:
+                    append_log("LOTE", msg_t, channel=channel)
+            except Exception as exc:
+                append_log("LOTE", f"Erro ao gerar a timeline: {exc}", channel=channel)
+            finally:
+                _TIMELINE_CHAIN.pop(channel, None)
+                if not any(k.startswith(f"{channel}/") for k in _ACTIVE_LOTE_ANALYSES):
+                    TIMELINE_CANCEL_EVENTS.pop(channel, None)
+
+        threading.Thread(target=_chain, daemon=True, name=f"timeline-chain-{channel}").start()
+        self._send_json(HTTPStatus.OK, {"ok": True, "message": "Gerando a timeline com IA..."})
+
+    def _handle_recording_action(self, body: dict[str, Any]) -> None:
+        channel = sanitize_channel_name(str(body.get("channel") or ""))
+        name = Path(str(body.get("file") or "")).name
+        action = str(body.get("action") or "").strip().lower()
+        if not channel or not name or not action:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Informe 'channel', 'file' e 'action'."})
+            return
+        paths = ensure_channel_structure(channel)
+        fila = paths["02_para_processar"]
+        video = fila / name
+        if not video.is_file():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Gravação não encontrada."})
+            return
+        stem = video.stem
+        # Transcrição: .json interno em _sistema/transcricoes e .srt ao lado do vídeo.
+        pre_json, pre_srt = pre_transcription_paths(paths["root"], stem)
+        sidecars = [pre_json, pre_srt, fila / f"{stem}.chat.jsonl"]
+
+        if action in ("open", "open_srt"):
+            target = video if action == "open" else pre_srt
+            if not target.exists():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Esta gravação ainda não foi transcrita."})
+                return
+            try:
+                os.startfile(str(target))  # type: ignore[attr-defined]
+            except Exception as exc:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
+        busy = self._channel_busy_reason(channel)
+        if busy:
+            self._send_json(HTTPStatus.CONFLICT, {"error": busy})
+            return
+
+        def _rm(p: Path) -> None:
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        if action == "reset_transcription":
+            _rm(pre_json)
+            _rm(pre_srt)
+            append_log("APP", f"Transcrição de {name} apagada para refazer.", channel=channel)
+        elif action == "reset_clips":
+            removed = 0
+            for d in block_clip_dirs_for_stem(channel, stem):
+                if not d.is_dir():
+                    continue
+                for f in list(d.iterdir()):
+                    if f.is_file() and (f.suffix.lower() in (".mp4", ".srt", ".vtt") or f.name == BLOCK_ANALYSIS_FILENAME or f.name.endswith(".meta.json")):
+                        _rm(f)
+                        removed += 1
+                try:
+                    d.rmdir()
+                except OSError:
+                    pass
+            legacy = find_block_analysis(channel, stem)
+            if legacy is not None:
+                _rm(legacy)
+            append_log("APP", f"Cortes de {name} apagados para refazer ({removed} arquivo(s)).", channel=channel)
+        elif action == "discard":
+            dest = paths["06_arquivo_descartados"] / "gravacoes"
+            dest.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(video), str(dest / name))
+            for src in sidecars:
+                if src.exists():
+                    shutil.move(str(src), str(dest / src.name))
+            append_log("APP", f"Gravação {name} movida para descartados.", channel=channel)
+        elif action == "delete":
+            _rm(video)
+            for src in sidecars:
+                _rm(src)
+            append_log("APP", f"Gravação {name} excluída.", channel=channel)
+        else:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Ação desconhecida: {action}"})
+            return
+        self._send_json(HTTPStatus.OK, {"ok": True})
+
+    def _handle_lote_action(self, body: dict[str, Any]) -> None:
+        channel = sanitize_channel_name(str(body.get("channel") or ""))
+        lote = Path(str(body.get("lote") or "")).name
+        action = str(body.get("action") or "").strip().lower()
+        if not channel or not lote or not action:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Informe 'channel', 'lote' e 'action'."})
+            return
+        paths = ensure_channel_structure(channel)
+        lote_dir = paths["04_para_edicao"] / lote
+        stage = "04"
+        if not lote_dir.is_dir():
+            lote_dir = paths["03_em_processamento"] / lote
+            stage = "03"
+        if not lote_dir.is_dir():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Timeline não encontrada."})
+            return
+
+        if action == "open_resumo":
+            resumo = lote_dir / "resumo_lote.md"
+            if not resumo.exists():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Este lote ainda não tem resumo da IA."})
+                return
+            os.startfile(str(resumo))  # type: ignore[attr-defined]
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+        if action == "subtitle":
+            if stage != "04":
+                self._send_json(HTTPStatus.CONFLICT, {"error": "A legenda fica disponível quando a timeline estiver pronta."})
+                return
+            from finalizar_lote import exportar_timeline_lote
+
+            res = exportar_timeline_lote(channel, lote, "srt")
+            append_log("EXPORT", f"Legenda da timeline gerada para '{lote}': {Path(res['path']).name}", channel=channel)
+            open_folder_foreground(lote_dir)
+            self._send_json(HTTPStatus.OK, res)
+            return
+
+        lote_key = f"{channel}/{lote}"
+        job = JOB_MGR.snapshot()
+        if lote_key in _ACTIVE_LOTE_ANALYSES or (job.get("running") and job.get("channel") == channel and job.get("kind") in ("finalizar", "preparar", "preparar-lote", "cortar")):
+            self._send_json(HTTPStatus.CONFLICT, {"error": "Aguarde a tarefa deste lote terminar."})
+            return
+
+        if action == "revert":
+            fila = paths["02_para_processar"]
+            pre_dir = channel_subdir(fila.parent, "transcricoes")
+            pre_dir.mkdir(parents=True, exist_ok=True)
+            videos = _videos_of(lote_dir)
+            conflicts = [v.name for v in videos if (fila / v.name).exists()]
+            if conflicts:
+                self._send_json(HTTPStatus.CONFLICT, {"error": f"Já existe na lista de gravações: {', '.join(conflicts)}"})
+                return
+            tr_dirs = [lote_dir / "transcricoes", paths["_historico_lotes"] / lote / "transcricoes", lote_dir]
+            for v in videos:
+                shutil.move(str(v), str(fila / v.name))
+                chat = lote_dir / f"{v.stem}.chat.jsonl"
+                if chat.exists() and not (fila / chat.name).exists():
+                    shutil.move(str(chat), str(fila / chat.name))
+                for ext in (".json", ".srt"):
+                    # .json volta para _sistema/transcricoes e o .srt para o lado do vídeo.
+                    dst = (pre_dir / f"{v.stem}{ext}") if ext == ".json" else (fila / f"{v.stem}{ext}")
+                    if dst.exists():
+                        continue
+                    for td in tr_dirs:
+                        src = td / f"{v.stem}{ext}"
+                        if src.exists():
+                            shutil.copy2(str(src), str(dst))
+                            break
+            shutil.rmtree(lote_dir, ignore_errors=True)
+            append_log("APP", f"Lote '{lote}' desfeito: {len(videos)} gravação(ões) de volta à lista.", channel=channel)
+            self._send_json(HTTPStatus.OK, {"ok": True, "videos": len(videos)})
+            return
+        if action == "delete":
+            shutil.rmtree(lote_dir, ignore_errors=True)
+            append_log("APP", f"Timeline '{lote}' excluída (pasta e vídeos do lote).", channel=channel)
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+        self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Ação desconhecida: {action}"})
+
     def _handle_cut(self, body: dict[str, Any]) -> None:
         channel = sanitize_channel_name(str(body.get("channel") or ""))
         lote = str(body.get("lote") or "").strip()
@@ -2490,7 +3059,8 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 if subdir and subdir in paths:
                     target = paths[subdir]
                 elif subdir:
-                    target = paths["root"] / str(subdir)
+                    # Aceita "chave/resto" (ex.: "04_para_edicao/<lote>") e traduz para a pasta real.
+                    target = resolve_channel_subpath(paths["root"], str(subdir))
                 else:
                     target = paths["root"]
             else:
@@ -2663,15 +3233,27 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 msgs.append(msg)
 
         # Cancela event de análise manual de cortes se ativo
-        if channel and channel in ANALYZE_CANCEL_EVENTS:
-            ANALYZE_CANCEL_EVENTS[channel].set()
+        targets = [channel] if channel in ANALYZE_CANCEL_EVENTS else ([] if channel else list(ANALYZE_CANCEL_EVENTS))
+        for ch in targets:
+            ev = ANALYZE_CANCEL_EVENTS.get(ch)
+            if ev is None:
+                continue
+            ev.set()
             cancelled_any = True
-            msgs.append(f"Análise de cortes do canal '{channel}' cancelada.")
-        elif not channel and ANALYZE_CANCEL_EVENTS:
-            for ch, ev in list(ANALYZE_CANCEL_EVENTS.items()):
-                ev.set()
+            append_log("AUTO-CLIP", "⛔ Cancelamento solicitado pelo usuário. Interrompendo a geração de cortes...", channel=ch)
+        if targets and cancelled_any:
+            msgs.append("Cancelando a geração de cortes...")
+
+        # Cancela a geração de timeline (botão XML: preparo encadeado + análise da IA)
+        tl_targets = [channel] if channel in TIMELINE_CANCEL_EVENTS else ([] if channel else list(TIMELINE_CANCEL_EVENTS))
+        for ch in tl_targets:
+            ev = TIMELINE_CANCEL_EVENTS.get(ch)
+            if ev is None or ev.is_set():
+                continue
+            ev.set()
             cancelled_any = True
-            msgs.append("Todas as análises manuais de corte foram canceladas.")
+            append_log("LOTE", "⛔ Cancelamento solicitado pelo usuário. Interrompendo a geração da timeline...", channel=ch)
+            msgs.append("Cancelando a geração da timeline...")
 
         if cancelled_any:
             self._send_json(HTTPStatus.OK, {"ok": True, "message": " | ".join(msgs)})
@@ -2876,17 +3458,27 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             return
         safe_ch = sanitize_channel_name(raw_ch)
         paths = ensure_channel_structure(safe_ch)
-        markers_dir = paths["root"] / "marcadores_automaticos"
         blocks: list[dict[str, Any]] = []
-        if markers_dir.exists():
-            json_files = sorted(markers_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-            for jf in json_files[:15]:
+        # Análises ficam em 05_cortes_extraidos/<bloco>/analise.json (apagar a pasta apaga a análise).
+        found: dict[str, Path] = {}
+        for root in channel_clips_roots(safe_ch):
+            if root.exists():
+                for af in root.glob(f"*/{BLOCK_ANALYSIS_FILENAME}"):
+                    found.setdefault(af.parent.name, af)
+        legacy_dir = paths["root"] / "marcadores_automaticos"
+        if legacy_dir.exists():
+            for af in legacy_dir.glob("*.json"):
+                found.setdefault(af.stem, af)
+        if found:
+            ordered = sorted(found.items(), key=lambda kv: kv[1].stat().st_mtime, reverse=True)
+            for stem, jf in ordered[:15]:
                 try:
                     data = json.loads(jf.read_text(encoding="utf-8-sig"))
                     momentos = data.get("momentos") or []
-                    cortes_dir = paths["05_cortes_extraidos"] / f"cortes_{jf.stem}"
                     clipped_secs: list[int] = []
-                    if cortes_dir.exists():
+                    for cortes_dir in block_clip_dirs_for_stem(safe_ch, stem):
+                        if not cortes_dir.exists():
+                            continue
                         for mp4 in cortes_dir.glob("*.mp4"):
                             m_sec = re.search(r"_(\d+)s\.mp4$", mp4.name)
                             if m_sec:
@@ -2896,8 +3488,8 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                         m["clipped"] = any(abs(sec - cs) <= 5.0 for cs in clipped_secs)
                     blocks.append(
                         {
-                            "stem": jf.stem,
-                            "video": str(data.get("video") or f"{jf.stem}.mkv"),
+                            "stem": stem,
+                            "video": str(data.get("video") or f"{stem}.mkv"),
                             "score": float(data.get("score") or 0.0),
                             "audio_score": float(data.get("audio_score") or 0.0),
                             "text_score": float(data.get("text_score") or 0.0),
@@ -2913,6 +3505,54 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 except Exception:
                     continue
         self._send_json(HTTPStatus.OK, {"channel": safe_ch, "blocks": blocks})
+
+    def _handle_recording_thumb(self, qs: dict[str, list[str]]) -> None:
+        """Miniatura pequena (JPG 320px) de uma gravação, com cache em disco."""
+        safe_ch = sanitize_channel_name((qs.get("channel") or [""])[0])
+        name = Path((qs.get("file") or [""])[0]).name
+        if not safe_ch or not name:
+            self.send_error(HTTPStatus.BAD_REQUEST)
+            return
+        paths = ensure_channel_structure(safe_ch)
+        video: Path | None = None
+        cand = paths["02_para_processar"] / name
+        if cand.is_file():
+            video = cand
+        else:
+            for key in ("03_em_processamento", "04_para_edicao"):
+                hits = list(paths[key].glob(f"*/{name}")) if paths[key].exists() else []
+                if hits:
+                    video = hits[0]
+                    break
+        if video is None:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        cache_dir = paths["cache"]
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        out_jpg = cache_dir / f"thumb_{video.stem}.jpg"
+        if not out_jpg.exists():
+            from config import get_ffmpeg_bin
+
+            dur = _video_duration_cached(video) or 0.0
+            sec = max(1.0, dur * 0.3) if dur > 3 else 0.5
+            try:
+                subprocess.run(
+                    [get_ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{sec:.2f}", "-i", str(video),
+                     "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "5", str(out_jpg)],
+                    check=False, capture_output=True, timeout=20, creationflags=SUBPROCESS_FLAGS,
+                )
+            except Exception:
+                pass
+        if not out_jpg.exists():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        data = out_jpg.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "max-age=86400")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _handle_channel_frame(self, qs: dict[str, list[str]]) -> None:
         raw_ch = (qs.get("channel") or [""])[0].strip()
@@ -2961,7 +3601,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             w, h = 1920, 1080
 
         cache_dir = (
-            ensure_channel_structure(sanitize_channel_name(raw_ch))["root"] / "_cache_frames"
+            ensure_channel_structure(sanitize_channel_name(raw_ch))["cache"]
             if raw_ch
             else video_path.parent / "_cache_frames"
         )
@@ -3080,7 +3720,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             clip_entry["game_crop"] = [int(v) for v in game_crop]
 
         paths = ensure_channel_structure(safe_ch)
-        spec_dir = paths["root"] / "_cache_frames"
+        spec_dir = paths["cache"]
         spec_dir.mkdir(parents=True, exist_ok=True)
         spec_path = spec_dir / f"vertical_spec_{int(time.time())}.json"
         spec_path.write_text(
@@ -3368,6 +4008,25 @@ def main(argv: list[str] | None = None) -> int:
     atexit.register(AUTO_CLIP.stop)
     atexit.register(AUTO_TRANSCRIBE.stop)
     atexit.register(RECORDER_MGR.stop_all, 6.0)
+
+    # Layout novo: 05_cortes_extraidos/<bloco>/ com clipes + analise.json.
+    # Converte pastas antigas (cortes_/auto_ e marcadores_automaticos/) antes dos watchers rodarem.
+    # Antes disso, cada canal passa do layout antigo (01_gravando ... 06_arquivo_descartados)
+    # para gravando/ gravacoes/ prontos_para_edicao/ cortes/ descartados/ _sistema/.
+    try:
+        canais_dir = get_canais_dir()
+        for ch_dir in sorted(canais_dir.iterdir()) if canais_dir.exists() else []:
+            if not ch_dir.is_dir() or ch_dir.name.startswith((".", "_")):
+                continue
+            ensure_channel_structure(ch_dir.name)
+            for ch_name, msg in pop_layout_migration_messages():
+                append_log("APP", msg, channel=ch_name)
+            if channel_subdir(ch_dir, "05_cortes_extraidos").exists():
+                for msg in migrate_clip_layout(ch_dir.name):
+                    append_log("APP", f"Cortes reorganizados: {msg}", channel=ch_dir.name)
+    except Exception as exc:
+        append_log("APP", f"Aviso ao reorganizar pastas dos canais: {exc}")
+
     AUTO_TRANSCRIBE.start()
     AUTO_CLIP.start()
 

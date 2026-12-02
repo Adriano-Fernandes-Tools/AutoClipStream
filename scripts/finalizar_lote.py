@@ -32,8 +32,10 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from config import (
+    CHANNEL_LAYOUT,
     MARKER_TYPES,
     VIDEO_EXTENSIONS,
+    channel_subdir,
     ensure_channel_structure,
     format_mmss,
     get_canais_dir,
@@ -42,7 +44,7 @@ from config import (
     sanitize_channel_name,
     save_manual_markers,
 )
-from premiere_xml import gerar_xml_individual, gerar_xml_sequencia
+from premiere_xml import gerar_srt_timeline, gerar_xml_individual, gerar_xml_sequencia
 from timeline_exporters import gerar_capcut_draft, gerar_edl_davinci
 
 
@@ -315,6 +317,9 @@ def finalizar_lote(
 
         stem = Path(nome_arquivo).stem
         src_srt = transcricoes_src / f"{stem}.srt"
+        if not src_srt.exists():
+            src_srt = lote_dir / f"{stem}.srt"
+        src_chat = lote_dir / f"{stem}.chat.jsonl"
 
         if eh_aprovado:
             destino_edicao_lote.mkdir(parents=True, exist_ok=True)
@@ -322,21 +327,25 @@ def finalizar_lote(
             shutil.move(str(src_video), str(dst_video))
             if src_srt.exists():
                 shutil.move(str(src_srt), str(destino_edicao_lote / src_srt.name))
+            if src_chat.exists():
+                shutil.move(str(src_chat), str(destino_edicao_lote / src_chat.name))
             itens_aprovados.append({"video": dst_video, "marcadores": marcadores})
-            print(f"  [APROVADO]   -> 04_para_edicao/{lote_id}/{nome_arquivo} ({len(marcadores)} marcador(es))")
+            print(f"  [APROVADO]   -> {CHANNEL_LAYOUT['04_para_edicao']}/{lote_id}/{nome_arquivo} ({len(marcadores)} marcador(es))")
         else:
             destino_descarte_lote.mkdir(parents=True, exist_ok=True)
             dst_video = destino_descarte_lote / nome_arquivo
             shutil.move(str(src_video), str(dst_video))
             if src_srt.exists():
                 shutil.move(str(src_srt), str(destino_descarte_lote / src_srt.name))
+            if src_chat.exists():
+                shutil.move(str(src_chat), str(destino_descarte_lote / src_chat.name))
             itens_descartados.append(
                 {
                     "arquivo": nome_arquivo,
                     "motivo_descarte": bloco.get("motivo_descarte", ""),
                 }
             )
-            print(f"  [DESCARTADO] -> 06_arquivo_descartados/{lote_id}/{nome_arquivo}")
+            print(f"  [DESCARTADO] -> {CHANNEL_LAYOUT['06_arquivo_descartados']}/{lote_id}/{nome_arquivo}")
             cortes_desc = list(bloco.get("cortes_descartados") or [])
             if cortes_desc:
                 conf_dir = destino_descarte_lote / "cortes_para_conferencia"
@@ -379,6 +388,20 @@ def finalizar_lote(
 
         for xp in xmls_gerados:
             print(f"  [XML]        -> {xp}")
+
+    srt_timeline: Path | None = None
+    if itens_aprovados:
+        try:
+            srt_timeline, n_leg = gerar_srt_timeline(
+                itens_aprovados, destino_edicao_lote / f"{safe_name}_{lote_id}_legenda.srt"
+            )
+            if n_leg:
+                print(f"  [LEGENDA]    -> {srt_timeline.name} ({n_leg} falas, sincronizada com a timeline)")
+            else:
+                srt_timeline.unlink(missing_ok=True)
+                srt_timeline = None
+        except Exception as srt_err:
+            print(f"  [AVISO] Não foi possível gerar a legenda da timeline: {srt_err}")
 
     edl_path_out: Path | None = None
     capcut_dir_out: Path | None = None
@@ -448,7 +471,7 @@ def finalizar_lote(
             save_manual_markers(safe_name, restantes)
 
     shutil.rmtree(lote_dir, ignore_errors=True)
-    print(f"[{safe_name}] Lote '{lote_id}' finalizado e arquivado em _historico_lotes/{lote_id}/.")
+    print(f"[{safe_name}] Lote '{lote_id}' finalizado e arquivado em {CHANNEL_LAYOUT['_historico_lotes']}/{lote_id}/.")
 
     return {
         "canal": safe_name,
@@ -460,6 +483,18 @@ def finalizar_lote(
         "edl": str(edl_path_out) if edl_path_out else "",
         "capcut_dir": str(capcut_dir_out) if capcut_dir_out else "",
     }
+
+
+def _srts_do_lote(paths: dict[str, Path], lote_id: str, edicao_dir: Path, videos: list[Path]) -> dict[str, Path]:
+    """Legenda de cada vídeo do lote: ao lado do vídeo ou nas transcrições arquivadas."""
+    hist = paths["_historico_lotes"] / lote_id / "transcricoes"
+    out: dict[str, Path] = {}
+    for v in videos:
+        for cand in (edicao_dir / f"{v.stem}.srt", hist / f"{v.stem}.srt"):
+            if cand.exists():
+                out[v.name] = cand
+                break
+    return out
 
 
 def exportar_timeline_lote(channel_name: str, lote_id: str, fmt: str) -> dict[str, Any]:
@@ -505,6 +540,13 @@ def exportar_timeline_lote(channel_name: str, lote_id: str, fmt: str) -> dict[st
             edicao_dir / f"capcut_draft_{lote_id}",
         )
         return {"ok": True, "format": "capcut", "path": str(out_dir), "markers": count}
+    if fmt_key == "srt":
+        out_path, count = gerar_srt_timeline(
+            itens,
+            edicao_dir / f"{safe_name}_{lote_id}_legenda.srt",
+            srt_por_video=_srts_do_lote(paths, lote_id, edicao_dir, videos),
+        )
+        return {"ok": True, "format": "srt", "path": str(out_path), "markers": count}
     if fmt_key in ("resolve_xml", "xml"):
         out_path, count = gerar_xml_sequencia(
             f"{safe_name}_{lote_id}",
@@ -516,7 +558,7 @@ def exportar_timeline_lote(channel_name: str, lote_id: str, fmt: str) -> dict[st
 
 
 def _lotes_prontos_do_canal(channel_name: str) -> list[str]:
-    dir_proc = get_canais_dir() / sanitize_channel_name(channel_name) / "03_em_processamento"
+    dir_proc = channel_subdir(get_canais_dir() / sanitize_channel_name(channel_name), "03_em_processamento")
     if not dir_proc.exists():
         return []
     return sorted(
