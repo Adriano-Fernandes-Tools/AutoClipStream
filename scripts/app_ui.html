@@ -1342,7 +1342,7 @@ button.chip:hover { border-color: var(--accent-border); }
 .lib-item:hover { background: var(--bg-surface-hover); }
 .lib-item.on { background: var(--bg-elevated); box-shadow: inset 2px 0 0 var(--accent); }
 .lib-thumb { width: 96px; aspect-ratio: 16 / 9; border-radius: 5px; flex-shrink: 0; position: relative; overflow: hidden; background: linear-gradient(135deg, #1d2430, #0b0e13); }
-.lib-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.lib-thumb video, .lib-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .lib-thumb .n { position: absolute; left: 4px; top: 3px; font-size: 10px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
 .lib-thumb .t { position: absolute; right: 4px; bottom: 3px; font-size: 10px; background: rgba(0,0,0,.72); padding: 0 4px; border-radius: 3px; font-family: var(--font-mono); color: #fff; }
 .lib-info { min-width: 0; flex: 1; }
@@ -1624,7 +1624,19 @@ body.drawer-open .drawer { transform: none; }
       </div>
     </div>
 
-    <!-- Limpar fila pós-clip individual do canal -->
+    <div class="mode-box">
+      <label class="side-label" style="padding:0;" for="selIaIdle">Descarregar Whisper e IA sem uso</label>
+      <select id="selIaIdle">
+        <option value="5">Após 5 min</option>
+        <option value="10">Após 10 min</option>
+        <option value="30">Após 30 min</option>
+        <option value="60">Após 1 hora</option>
+        <option value="0">Nunca</option>
+      </select>
+      <div class="mode-hint">Libera RAM/VRAM quando não estão em uso. Enquanto um canal grava com processamento automático, ficam carregados (vale para todos os canais)</div>
+    </div>
+
+    <!-- Excluir gravação após os clipes (por canal) -->
     <div class="drawer-section">Armazenamento</div>
     <div class="mode-box">
       <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-size:11px;color:var(--text);" for="sideDeleteBlockAfterClip">
@@ -1689,7 +1701,7 @@ body.drawer-open .drawer { transform: none; }
       </div>
       <div class="field form-full">
         <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;color:var(--text);" for="fDeleteBlockAfterClip">
-          <span>Limpar fila pós-clip deste canal</span>
+          <span>Excluir gravação após os clipes (este canal)</span>
           <input id="fDeleteBlockAfterClip" type="checkbox" style="width:14px;height:14px;accent-color:var(--accent);cursor:pointer;">
         </label>
         <div class="field-hint" style="font-size:11px;color:var(--text-dim);margin-top:2px;">
@@ -2316,6 +2328,13 @@ function renderSidebar() {
   }
 
   const chDelQueue = curCh ? !!curCh.deletar_bloco_apos_clip : !!data.padroes?.deletar_bloco_apos_clip;
+  const selIdle = document.getElementById('selIaIdle');
+  if (selIdle && document.activeElement !== selIdle) {
+    const v = String(data.padroes?.ia_descarregar_minutos ?? 10);
+    if (![...selIdle.options].some(o => o.value === v)) selIdle.add(new Option(`Após ${v} min`, v));
+    if (selIdle.value !== v) selIdle.value = v;
+  }
+
   const cbDelQueue = document.getElementById('sideDeleteBlockAfterClip');
   if (cbDelQueue && document.activeElement !== cbDelQueue) {
     cbDelQueue.checked = chDelQueue;
@@ -3273,7 +3292,7 @@ function renderMain() {
           </select>
         </span>
         <button class="chip" onclick="openChannelDrawer()" title="Alterar a IA do canal"><span class="d" style="background:${aiBackend === 'desabilitado' ? 'var(--text-dim)' : 'var(--green)'}"></span>IA: <b>${escapeHtml(aiNames[aiBackend] || aiBackend)}</b></button>
-        <button class="chip" onclick="openChannelDrawer()" title="Excluir o bloco bruto após cortar os MP4s">&#129529; Limpar fila pós-clip: <b>${ch.deletar_bloco_apos_clip ? 'on' : 'off'}</b></button>
+        <button class="chip" onclick="openChannelDrawer()" title="Apaga o vídeo da gravação depois que os clipes forem cortados">&#129529; Excluir gravação após clipes: <b>${ch.deletar_bloco_apos_clip ? 'on' : 'off'}</b></button>
       </div>
 
       <div class="tabs-bar">
@@ -3437,13 +3456,35 @@ function switchTab(tab) {
   }
 }
 
+function mergeLogs(prev, next) {
+  if (!next || !next.incremental || !prev || prev.epoch !== next.epoch) return next;
+  const join = (a, b) => {
+    if (!b || !b.length) return a || [];
+    const seen = new Set((a || []).map(l => l.id));
+    const out = (a || []).concat(b.filter(l => !seen.has(l.id)));
+    out.sort((x, y) => x.id - y.id);
+    return out.slice(-150);
+  };
+  const channels = {};
+  for (const ch of Object.keys(next.channels || {})) channels[ch] = join(prev.channels?.[ch], next.channels[ch]);
+  return {
+    ...next,
+    global: join(prev.global, next.global),
+    channels,
+    last_id: Math.max(prev.last_id || 0, next.last_id || 0),
+  };
+}
+
 async function refreshState() {
   try {
     const prevSelected = state.selectedChannel;
     const prevLogs = state.data?.logs;
     const prevJobRunning = Boolean(state.data?.job?.running);
     const prevAnalyzing = Object.keys(state.data?.analyzing || {});
-    const data = await api('/api/state');
+    // Logs: pede só as linhas novas desde o último id (o servidor manda tudo se os logs foram limpos)
+    const lq = prevLogs?.last_id ? `?logs_after=${prevLogs.last_id}&logs_epoch=${prevLogs.epoch}` : '';
+    const data = await api('/api/state' + lq);
+    data.logs = mergeLogs(prevLogs, data.logs);
     state.data = data;
 
     // "Gerar cortes"/"Clipar" terminou: recarrega clipes, momentos e indicadores dos lotes.
@@ -3522,7 +3563,7 @@ async function refreshState() {
     });
 
     updateLiveBits(ch);
-    const curLogsSig = JSON.stringify(data.logs || {});
+    const curLogsSig = `${data.logs?.epoch}:${data.logs?.last_id}`;
     if (state.activeTab === 'logs' && document.getElementById('logConsole')) {
       if (curLogsSig !== state._prevLogsSig || prevSelected !== state.selectedChannel) {
         renderLogs();
@@ -3839,6 +3880,18 @@ document.getElementById('modoXmlSelect').onchange = async (e) => {
         ? `${targetChannel ? `[${targetChannel}] ` : ''}A timeline com IA será montada sozinha quando cada bloco fechar.`
         : `${targetChannel ? `[${targetChannel}] ` : ''}Timeline com IA só quando você clicar em XML.`
     );
+    await refreshState();
+  } catch (err) {
+    showToast(err.message);
+    await refreshState();
+  }
+};
+
+document.getElementById('selIaIdle').onchange = async (e) => {
+  const mins = Number(e.target.value) || 0;
+  try {
+    await api('/api/settings', { method: 'POST', body: JSON.stringify({ ia_descarregar_minutos: mins }) });
+    showToast(mins ? `Whisper e IA local serão descarregados após ${mins} min sem uso.` : 'Whisper e IA local ficam carregados até você fechar o app.');
     await refreshState();
   } catch (err) {
     showToast(err.message);
@@ -5128,6 +5181,7 @@ function renderClipsSectionOnly() {
 
   const clips = state.clipsCache[chName] || [];
   if (!clips.length) {
+    state._clipsRoot = null;
     container.innerHTML = `
       <div class="section-card">
         <div class="section-head"><span class="section-title">Biblioteca de cortes</span>
@@ -5156,30 +5210,7 @@ function renderClipsSectionOnly() {
     ? `<button class="var-btn ${slot.clip.path === activeClip.path ? 'on' : ''}" onclick="selectClipByIdx(${slot.idx})">${icon} ${label}</button>`
     : `<span class="var-btn missing" title="Ainda não gerado">${icon} ${label}</span>`;
 
-  const listHtml = filtered.map(g => {
-    const main = (g.h || g.v).clip;
-    const isOn = g === active;
-    const thumbSrc = `${main.media_url}#t=${g.start != null ? 2 : 1}`;
-    return `
-      <button type="button" class="lib-item ${isOn ? 'on' : ''}" onclick="selectClipByIdx(${(g.h || g.v).idx})" title="${escapeHtml(main.name)}">
-        <span class="lib-thumb">
-          <video muted preload="metadata" src="${escapeHtml(thumbSrc)}"></video>
-          ${g.num ? `<span class="n">#${escapeHtml(g.num)}</span>` : ''}
-          ${g.start != null ? `<span class="t">${formatMmSs(g.start)}</span>` : ''}
-        </span>
-        <span class="lib-info">
-          <b>${escapeHtml(g.title)}</b>
-          <span class="lib-tags">
-            ${g.h ? '<span class="mini">16:9</span>' : ''}${g.v ? '<span class="mini v">9:16</span>' : ''}${g.hasSrt ? '<span class="mini s">SRT</span>' : ''}
-            <span>${escapeHtml(g.sizeLabel)} MB</span>
-          </span>
-        </span>
-      </button>`;
-  }).join('') || '<div class="empty-state">Nenhum clipe neste filtro.</div>';
-
-  container.innerHTML = `
-    <div class="clips-v2">
-      <div class="player-card">
+  const playerHtml = `
         <div class="player-stage ${isVert ? 'vert' : ''}">
           <video id="clipPreviewVideo" controls preload="metadata" crossorigin="anonymous" src="${escapeHtml(activeClip.media_url)}">
             ${activeClip.has_srt ? `<track kind="subtitles" srclang="pt" label="Português" src="${escapeHtml(activeClip.vtt_url)}" default>` : ''}
@@ -5206,8 +5237,65 @@ function renderClipsSectionOnly() {
               <button type="button" class="btn btn-ghost btn-sm" style="color:#fca5a5;" onclick="deleteSelectedClip(${cur.idx})" title="Excluir esta versão do clipe">Excluir</button>
             </div>
           </div>
-        </div>
-      </div>
+        </div>`;
+
+  // Atualização incremental: selecionar um clipe (ou o polling) não recria a lista
+  // nem as miniaturas, e não mexe no player se o clipe ativo continuar o mesmo.
+  const listSig = [chName, f, clips.length, ...filtered.map(g => `${(g.h || g.v).idx}:${(g.h || g.v).clip.path}:${g.mtime}:${g.hasSrt ? 1 : 0}:${g.v ? 1 : 0}`)].join('|');
+  const playerSig = [activeClip.path, activeClip.has_srt ? 1 : 0, active.h ? 1 : 0, active.v ? 1 : 0, mom ? Math.round(Number(mom.score) || 0) : '', activeClip.mtime].join('|');
+  let root = container.querySelector('.clips-v2');
+  if (!root && state._clipsRoot && state._clipsRoot.dataset.ch === chName) {
+    // A tela do canal foi redesenhada (polling): devolve a biblioteca já montada
+    // em vez de recriar lista, miniaturas e player.
+    container.innerHTML = '';
+    container.appendChild(state._clipsRoot);
+    root = state._clipsRoot;
+    const l = root.querySelector('.lib-list');
+    if (l) l.scrollTop = state._clipsScroll || 0;
+  }
+  if (root && root.dataset.listSig === listSig) {
+    root.querySelectorAll('.lib-item').forEach(el => el.classList.toggle('on', el.dataset.key === active.key));
+    if (root.dataset.playerSig !== playerSig) {
+      const card = document.getElementById('clipPlayerCard');
+      if (card) {
+        card.innerHTML = playerHtml;
+        root.dataset.playerSig = playerSig;
+        applyClipSubtitleMode();
+      }
+    }
+    return;
+  }
+
+  const listHtml = filtered.map(g => {
+    const main = (g.h || g.v).clip;
+    const isOn = g === active;
+    const thumb = main.thumb_url
+      ? `<img loading="lazy" decoding="async" alt="" src="${escapeHtml(main.thumb_url)}" onerror="this.style.visibility='hidden'">`
+      : `<video muted preload="none" src="${escapeHtml(main.media_url)}#t=2"></video>`;
+    return `
+      <button type="button" class="lib-item ${isOn ? 'on' : ''}" data-key="${escapeHtml(g.key)}" onclick="selectClipByIdx(${(g.h || g.v).idx})" title="${escapeHtml(main.name)}">
+        <span class="lib-thumb">
+          ${thumb}
+          ${g.num ? `<span class="n">#${escapeHtml(g.num)}</span>` : ''}
+          ${g.start != null ? `<span class="t">${formatMmSs(g.start)}</span>` : ''}
+        </span>
+        <span class="lib-info">
+          <b>${escapeHtml(g.title)}</b>
+          <span class="lib-tags">
+            ${g.h ? '<span class="mini">16:9</span>' : ''}${g.v ? '<span class="mini v">9:16</span>' : ''}${g.hasSrt ? '<span class="mini s">SRT</span>' : ''}
+            <span>${escapeHtml(g.sizeLabel)} MB</span>
+          </span>
+        </span>
+      </button>`;
+  }).join('') || '<div class="empty-state">Nenhum clipe neste filtro.</div>';
+
+  // Mantém a rolagem da lista e o player (se o clipe ativo não mudou) ao recriar o layout.
+  const prevScroll = root?.querySelector('.lib-list')?.scrollTop || 0;
+  const prevCard = root && root.dataset.playerSig === playerSig ? document.getElementById('clipPlayerCard') : null;
+
+  container.innerHTML = `
+    <div class="clips-v2">
+      <div class="player-card" id="clipPlayerCard">${prevCard ? '' : playerHtml}</div>
       <div class="lib-card">
         <div class="section-head" style="padding:12px 14px;border-bottom:1px solid var(--hairline);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span class="section-title">Biblioteca de cortes</span>
@@ -5226,6 +5314,24 @@ function renderClipsSectionOnly() {
     </div>
   `;
 
+  const newRoot = container.querySelector('.clips-v2');
+  newRoot.dataset.listSig = listSig;
+  newRoot.dataset.playerSig = playerSig;
+  newRoot.dataset.ch = chName;
+  state._clipsRoot = newRoot;
+  if (prevCard) {
+    // Reaproveita o player antigo (o vídeo continua tocando de onde estava).
+    newRoot.replaceChild(prevCard, document.getElementById('clipPlayerCard'));
+  }
+  const list = newRoot.querySelector('.lib-list');
+  if (list) {
+    if (prevScroll) list.scrollTop = prevScroll;
+    list.addEventListener('scroll', () => { state._clipsScroll = list.scrollTop; }, { passive: true });
+  }
+  applyClipSubtitleMode();
+}
+
+function applyClipSubtitleMode() {
   const vid = document.getElementById('clipPreviewVideo');
   if (vid && vid.textTracks && vid.textTracks.length > 0) {
     vid.textTracks[0].mode = state.subtitlesOn ? 'showing' : 'hidden';
@@ -5763,7 +5869,18 @@ async function submitVerticalRender() {
 
 refreshState().then(() => {
   renderAll();
-  setInterval(refreshState, 2000);
+  // Atualiza a cada 2 s com a janela visível; minimizada/escondida, só a cada 30 s
+  // (o servidor não precisa montar o estado à toa). Ao voltar, atualiza na hora.
+  let lastPoll = Date.now();
+  setInterval(() => {
+    const gap = document.hidden ? 30000 : 2000;
+    if (Date.now() - lastPoll < gap - 100) return;
+    lastPoll = Date.now();
+    refreshState();
+  }, 2000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { lastPoll = Date.now(); refreshState(); }
+  });
   runStartupChecks();
 });
 </script>

@@ -318,8 +318,19 @@ def load_whisper_model_resilient(
 
     if resolved_device == "cuda":
         tried: set[str] = set()
+        # Pula direto os tipos que a GPU não suporta (ex.: float16 em placas antigas),
+        # em vez de tentar e mostrar avisos a cada transcrição.
+        try:
+            import ctranslate2
+
+            supported = set(ctranslate2.get_supported_compute_types("cuda"))
+        except Exception:
+            supported = set()
         for ctype in (rec_compute if rec_compute != "auto" else "float16", "float16", "int8_float16", "int8"):
             if not ctype or ctype in tried:
+                continue
+            if supported and ctype not in supported:
+                tried.add(ctype)
                 continue
             tried.add(ctype)
             try:
