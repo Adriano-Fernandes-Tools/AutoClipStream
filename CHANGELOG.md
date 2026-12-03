@@ -11,6 +11,8 @@
 - O Whisper agora fica carregado entre um bloco e outro (antes cada transcricao abria um processo novo e recarregava o modelo).
 - Whisper e IA local (llama.cpp) sao descarregados da memoria (RAM/VRAM) depois de um tempo sem uso: 10 min por padrao, ajustavel em Inteligencia artificial > "Descarregar Whisper e IA sem uso" (5, 10, 30 min, 1 hora ou nunca). Eles sobem sozinhos no proximo uso e nunca sao descarregados no meio de uma transcricao ou resposta.
 - Enquanto algum canal grava com transcricao, cortes ou timeline em automatico, os modelos que ele usa ficam carregados (o proximo bloco vai precisar deles); a contagem so comeca quando a gravacao para.
+- Com processamento automatico, Whisper e IA local comecam a carregar ~1 min antes do bloco fechar, entao o primeiro bloco da live nao espera mais ~15-20 s pelo carregamento.
+- O bloco que acabou de fechar comeca a ser transcrito/cortado na hora (antes esperava ~18 s: 15 s de folga mais o intervalo da verificacao).
 
 ### App mais leve
 - A atualizacao da tela (a cada 2 s) ficou cerca de 3x mais rapida: as pastas do canal nao sao mais recriadas a cada consulta, o `canais.json` so e relido quando muda e as pastas de cortes sao lidas uma vez por canal, em vez de varias vezes por gravacao.

@@ -293,6 +293,31 @@ class RecorderManager:
             return None
         return rec.get_current_position()
 
+    def block_remaining(self, channel_name: str) -> float | None:
+        """Segundos que faltam para o bloco em gravação fechar (None se não está gravando)."""
+        safe = sanitize_channel_name(channel_name)
+        with self._lock:
+            info = self._active.get(safe)
+            rec = info.get("recorder") if info else None
+        if rec is None:
+            return None
+        pos = rec.get_current_position()
+        if pos is None:
+            return None
+        return float(rec.segment_seconds) - float(pos["segundo"])
+
+    @staticmethod
+    def _on_recorder_log(source: str, text: str, channel: str) -> None:
+        append_log(source, text, channel=channel)
+        if text.startswith("Bloco fechado"):
+            # O bloco só chega na fila depois de fechado: processa já, sem esperar o próximo
+            # ciclo. O 2º aviso cobre a folga de ~4 s da idade do arquivo nos watchers.
+            for delay in (0.0, 4.5):
+                for watcher in (AUTO_CLIP, AUTO_TRANSCRIBE):
+                    t = threading.Timer(delay, watcher.wake)
+                    t.daemon = True
+                    t.start()
+
     def start_channel(self, entry: dict[str, Any], padroes: dict[str, Any]) -> tuple[bool, str]:
         name = sanitize_channel_name(str(entry.get("nome") or ""))
         url = str(entry.get("url") or "").strip()
@@ -328,7 +353,7 @@ class RecorderManager:
                 ),
                 cookies_file=str(cookies_val).strip() if cookies_val else None,
                 stop_event=stop_event,
-                on_log=lambda s, t: append_log(s, t, channel=name),
+                on_log=lambda s, t: self._on_recorder_log(s, t, name),
                 on_error=self.set_error,
             )
             t = threading.Thread(target=rec.run_forever, name=f"rec-{name}", daemon=True)
@@ -648,6 +673,7 @@ class WhisperWorker:
         self._proc: subprocess.Popen[str] | None = None
         self._last_use = 0.0
         self._busy = False
+        self._warm = False  # modelo já carregado no processo atual
         self._idle_thread: threading.Thread | None = None
 
     def is_loaded(self) -> bool:
@@ -657,6 +683,7 @@ class WhisperWorker:
         if self.is_loaded():
             assert self._proc is not None
             return self._proc
+        self._warm = False
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
@@ -706,23 +733,7 @@ class WhisperWorker:
                     "modelo": str(padroes.get("whisper_model") or "auto"),
                     "idioma": None,
                 }
-                assert proc.stdin is not None and proc.stdout is not None
-                proc.stdin.write(json.dumps(req) + "\n")
-                proc.stdin.flush()
-                for raw in proc.stdout:
-                    line = raw.rstrip("\r\n")
-                    if line.startswith("__WHISPER_FIM__"):
-                        try:
-                            return bool(json.loads(line.split(" ", 1)[1]).get("ok"))
-                        except Exception:
-                            return True
-                    if line.strip():
-                        append_log(log_tag, line.strip(), channel=channel)
-                        if on_line:
-                            on_line(line.strip())
-                # stdout fechou sem o marcador: processo morreu ou foi cancelado
-                self._proc = None
-                return False
+                return self._request(proc, req, log_tag, channel, on_line)
             except Exception as exc:
                 append_log(log_tag, f"Aviso no Whisper: {exc}", channel=channel)
                 self.stop()
@@ -732,9 +743,63 @@ class WhisperWorker:
                 self._busy = False
                 self._last_use = time.time()
 
+    def _request(
+        self,
+        proc: subprocess.Popen[str],
+        req: dict[str, Any],
+        log_tag: str,
+        channel: str,
+        on_line: Callable[[str], None] | None = None,
+    ) -> bool:
+        """Envia um pedido ao servidor e repassa a saída ao log até o marcador de fim."""
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.write(json.dumps(req) + "\n")
+        proc.stdin.flush()
+        for raw in proc.stdout:
+            line = raw.rstrip("\r\n")
+            if line.startswith("__WHISPER_FIM__"):
+                try:
+                    ok = bool(json.loads(line.split(" ", 1)[1]).get("ok"))
+                except Exception:
+                    ok = True
+                if ok:
+                    self._warm = True
+                return ok
+            if line.strip():
+                append_log(log_tag, line.strip(), channel=channel)
+                if on_line:
+                    on_line(line.strip())
+        # stdout fechou sem o marcador: processo morreu ou foi cancelado
+        self._proc = None
+        return False
+
+    def is_warm(self) -> bool:
+        """Processo vivo e com o modelo já carregado."""
+        return self.is_loaded() and self._warm
+
+    def preload(self, channel: str = "") -> None:
+        """Carrega o modelo antes do bloco fechar (sem transcrever). Não espera se estiver ocupado."""
+        if self.is_warm() or not self._job_lock.acquire(blocking=False):
+            return
+        try:
+            self._busy = True
+            self._last_use = time.time()
+            proc = self._ensure_proc()
+            append_log("WHISPER", "Bloco perto de fechar: carregando o Whisper com antecedência...", channel=channel)
+            modelo = str(load_channels_config().get("padroes", {}).get("whisper_model") or "auto")
+            self._request(proc, {"preload": True, "modelo": modelo}, "WHISPER", channel)
+        except Exception as exc:
+            append_log("WHISPER", f"Aviso ao pré-carregar o Whisper: {exc}", channel=channel)
+            self.stop()
+        finally:
+            self._busy = False
+            self._last_use = time.time()
+            self._job_lock.release()
+
     def stop(self) -> None:
         proc = self._proc
         self._proc = None
+        self._warm = False
         if proc is None or proc.poll() is not None:
             return
         try:
@@ -829,6 +894,15 @@ def _keep_models_loaded() -> dict[str, bool]:
     quando nenhum canal gravando usa aquilo de forma automática.
     """
     need = {"whisper": False, "ai": False}
+    for _name, ch_need in _recording_model_needs():
+        need["whisper"] = need["whisper"] or ch_need["whisper"]
+        need["ai"] = need["ai"] or ch_need["ai"]
+    return need
+
+
+def _recording_model_needs() -> list[tuple[str, dict[str, bool]]]:
+    """(canal, {'whisper','ai'}) de cada canal gravando, conforme o processamento automático dele."""
+    out: list[tuple[str, dict[str, bool]]] = []
     try:
         cfg = load_channels_config()
         padroes = cfg.get("padroes", {})
@@ -841,13 +915,57 @@ def _keep_models_loaded() -> dict[str, bool]:
             g = lambda k, d="manual": str(c.get(k) or padroes.get(k) or d).lower()  # noqa: E731
             auto_cut = g("modo_corte", g("modo_analise")) == "automatico"
             auto_tl = g("modo_lote") == "automatico"
-            if g("modo_transcricao") != "desativado" and (g("modo_transcricao") == "automatico" or auto_cut or auto_tl):
-                need["whisper"] = True
-            if g("ai_backend", "desabilitado") == "llamacpp" and (auto_cut or auto_tl):
-                need["ai"] = True
+            out.append((name, {
+                "whisper": g("modo_transcricao") != "desativado"
+                and (g("modo_transcricao") == "automatico" or auto_cut or auto_tl),
+                "ai": g("ai_backend", "desabilitado") == "llamacpp" and (auto_cut or auto_tl),
+            }))
     except Exception:
         pass
-    return need
+    return out
+
+
+# Quanto antes do bloco fechar o Whisper e a IA começam a carregar (o 1º bloco da live
+# pagava ~15-20 s de carregamento; dos seguintes em diante eles já ficam carregados).
+PRELOAD_BEFORE_BLOCK_END_S = 75.0
+
+
+def _model_preload_loop(stop_ev: threading.Event) -> None:
+    """Sobe Whisper/IA ~1 min antes do bloco fechar, para a análise começar sem esperar."""
+    while not stop_ev.wait(10.0):
+        try:
+            for name, need in _recording_model_needs():
+                if not (need["whisper"] or need["ai"]):
+                    continue
+                restante = RECORDER_MGR.block_remaining(name)
+                if restante is None or restante > PRELOAD_BEFORE_BLOCK_END_S:
+                    continue
+                if need["whisper"] and not WHISPER.is_warm():
+                    threading.Thread(target=WHISPER.preload, args=(name,), daemon=True, name="whisper-preload").start()
+                if need["ai"]:
+                    threading.Thread(target=_preload_llama, args=(name,), daemon=True, name="llama-preload").start()
+        except Exception:
+            pass
+
+
+_LLAMA_PRELOADING = threading.Lock()
+_PRELOAD_STOP = threading.Event()
+
+
+def _preload_llama(channel: str) -> None:
+    if not _LLAMA_PRELOADING.acquire(blocking=False):
+        return
+    try:
+        from llama_manager import ensure_llama_server_running, is_llama_server_healthy
+
+        if is_llama_server_healthy(timeout=1.0):
+            return
+        append_log("LLAMA", "Bloco perto de fechar: carregando a IA local com antecedência...", channel=channel)
+        ensure_llama_server_running(on_progress=lambda m: append_log("LLAMA", m, channel=channel))
+    except Exception:
+        pass  # sem log aqui (repetiria a cada 10 s); a análise do bloco avisa se a IA não subir
+    finally:
+        _LLAMA_PRELOADING.release()
 
 
 RECORDER_MGR = RecorderManager()
@@ -1523,8 +1641,10 @@ class AutoClipWatcher:
                                 age = time.time() - mkv_path.stat().st_mtime
                             except OSError:
                                 continue
-                            if age < 15:
-                                continue  # bloco acabou de chegar em gravacoes/
+                            if age < 4:
+                                # O gravador só move o bloco para cá depois de fechado (grava em
+                                # 01_gravando/); a folga cobre só cópia manual ainda em andamento.
+                                continue
                             key = str(mkv_path)
                             fails, last_try = self._tr_failed.get(key, (0, 0.0))
                             if fails >= 2 and time.time() - last_try < 600:
@@ -4590,6 +4710,9 @@ def main(argv: list[str] | None = None) -> int:
 
     AUTO_TRANSCRIBE.start()
     AUTO_CLIP.start()
+    threading.Thread(
+        target=_model_preload_loop, args=(_PRELOAD_STOP,), daemon=True, name="model-preload"
+    ).start()
 
     def _ffmpeg_stable_check() -> None:
         try:

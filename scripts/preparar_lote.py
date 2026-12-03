@@ -429,6 +429,18 @@ def _pre_paths_for(vp: Path) -> tuple[Path, Path]:
     return json_p, vp.with_suffix(".srt")
 
 
+def _garantir_modelo_residente(model_holder: dict[str, Any], whisper_model_name: str, avisar: bool = True):
+    """Servidor Whisper: reaproveita o modelo já carregado (recarrega só se a config mudou)."""
+    key = _whisper_config_key(whisper_model_name)
+    if model_holder.get("model") is None or model_holder.get("key") != key:
+        model_holder["model"] = None
+        model_holder["model"] = _carregar_modelo_whisper(whisper_model_name)
+        model_holder["key"] = key
+    elif avisar:
+        print("Whisper já carregado na memória (sem recarregar o modelo).")
+    return model_holder["model"]
+
+
 def pre_transcrever_arquivos(
     video_paths: list[Path],
     whisper_model_name: str,
@@ -454,15 +466,7 @@ def pre_transcrever_arquivos(
         return 0
 
     if model_holder is not None:
-        # Servidor Whisper: reaproveita o modelo já carregado (recarrega só se a config mudou).
-        key = _whisper_config_key(whisper_model_name)
-        if model_holder.get("model") is None or model_holder.get("key") != key:
-            model_holder["model"] = None
-            model_holder["model"] = _carregar_modelo_whisper(whisper_model_name)
-            model_holder["key"] = key
-        else:
-            print("Whisper já carregado na memória (sem recarregar o modelo).")
-        model = model_holder["model"]
+        model = _garantir_modelo_residente(model_holder, whisper_model_name)
     else:
         model = _carregar_modelo_whisper(whisper_model_name)
     concluidos = 0
@@ -559,6 +563,11 @@ def servidor_whisper() -> int:
         ok, concluidos = True, 0
         try:
             req = json.loads(raw)
+            if req.get("preload"):
+                # Pré-carregamento (bloco perto de fechar): só sobe o modelo, sem transcrever.
+                _garantir_modelo_residente(holder, str(req.get("modelo") or "auto"), avisar=False)
+                print(f"{WHISPER_SERVER_DONE} {json.dumps({'ok': True, 'concluidos': 0})}", flush=True)
+                continue
             idioma = req.get("idioma")
             language = None if (not idioma or str(idioma).lower() == "auto") else str(idioma)
             concluidos = pre_transcrever_arquivos(
