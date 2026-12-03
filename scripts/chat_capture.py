@@ -20,7 +20,29 @@ from pathlib import Path
 from typing import Any, Callable
 
 TWITCH_IRC_HOST = "irc.chat.twitch.tv"
-TWITCH_IRC_PORT = 6697
+# IRC com TLS. A 443 vem primeiro: muitas redes, provedores e antivírus derrubam as portas
+# de IRC (6697/6667) com "conexão cancelada pelo host remoto" (WinError 10054), e a
+# Twitch aceita o mesmo chat na 443, a porta do HTTPS, que quase nunca é bloqueada.
+TWITCH_IRC_PORTS = (443, 6697)
+
+
+def _connect_irc() -> ssl.SSLSocket:
+    """Conecta ao IRC da Twitch tentando as portas em ordem; erro da última se nenhuma der."""
+    last_exc: Exception | None = None
+    for port in TWITCH_IRC_PORTS:
+        raw_sock: socket.socket | None = None
+        try:
+            raw_sock = socket.create_connection((TWITCH_IRC_HOST, port), timeout=15)
+            return ssl.create_default_context().wrap_socket(raw_sock, server_hostname=TWITCH_IRC_HOST)
+        except Exception as exc:
+            last_exc = exc
+            if raw_sock is not None:
+                try:
+                    raw_sock.close()
+                except Exception:
+                    pass
+    assert last_exc is not None
+    raise last_exc
 
 # Marcadores para identificar o idioma do chat antes de pontuar reações
 _LANG_STOPWORDS: dict[str, set[str]] = {
@@ -159,9 +181,7 @@ class TwitchChatRecorder:
                 continue
             sock: ssl.SSLSocket | None = None
             try:
-                raw_sock = socket.create_connection((TWITCH_IRC_HOST, TWITCH_IRC_PORT), timeout=15)
-                ctx = ssl.create_default_context()
-                sock = ctx.wrap_socket(raw_sock, server_hostname=TWITCH_IRC_HOST)
+                sock = _connect_irc()
                 sock.settimeout(5.0)
 
                 nick = f"justinfan{random.randint(10000, 99999)}"
