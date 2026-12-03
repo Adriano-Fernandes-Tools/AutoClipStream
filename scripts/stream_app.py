@@ -293,6 +293,31 @@ class RecorderManager:
             return None
         return rec.get_current_position()
 
+    def block_remaining(self, channel_name: str) -> float | None:
+        """Segundos que faltam para o bloco em gravação fechar (None se não está gravando)."""
+        safe = sanitize_channel_name(channel_name)
+        with self._lock:
+            info = self._active.get(safe)
+            rec = info.get("recorder") if info else None
+        if rec is None:
+            return None
+        pos = rec.get_current_position()
+        if pos is None:
+            return None
+        return float(rec.segment_seconds) - float(pos["segundo"])
+
+    @staticmethod
+    def _on_recorder_log(source: str, text: str, channel: str) -> None:
+        append_log(source, text, channel=channel)
+        if text.startswith("Bloco fechado"):
+            # O bloco só chega na fila depois de fechado: processa já, sem esperar o próximo
+            # ciclo. O 2º aviso cobre a folga de ~4 s da idade do arquivo nos watchers.
+            for delay in (0.0, 4.5):
+                for watcher in (AUTO_CLIP, AUTO_TRANSCRIBE):
+                    t = threading.Timer(delay, watcher.wake)
+                    t.daemon = True
+                    t.start()
+
     def start_channel(self, entry: dict[str, Any], padroes: dict[str, Any]) -> tuple[bool, str]:
         name = sanitize_channel_name(str(entry.get("nome") or ""))
         url = str(entry.get("url") or "").strip()
@@ -328,7 +353,7 @@ class RecorderManager:
                 ),
                 cookies_file=str(cookies_val).strip() if cookies_val else None,
                 stop_event=stop_event,
-                on_log=lambda s, t: append_log(s, t, channel=name),
+                on_log=lambda s, t: self._on_recorder_log(s, t, name),
                 on_error=self.set_error,
             )
             t = threading.Thread(target=rec.run_forever, name=f"rec-{name}", daemon=True)
@@ -648,6 +673,7 @@ class WhisperWorker:
         self._proc: subprocess.Popen[str] | None = None
         self._last_use = 0.0
         self._busy = False
+        self._warm = False  # modelo já carregado no processo atual
         self._idle_thread: threading.Thread | None = None
 
     def is_loaded(self) -> bool:
@@ -657,6 +683,7 @@ class WhisperWorker:
         if self.is_loaded():
             assert self._proc is not None
             return self._proc
+        self._warm = False
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
@@ -706,23 +733,7 @@ class WhisperWorker:
                     "modelo": str(padroes.get("whisper_model") or "auto"),
                     "idioma": None,
                 }
-                assert proc.stdin is not None and proc.stdout is not None
-                proc.stdin.write(json.dumps(req) + "\n")
-                proc.stdin.flush()
-                for raw in proc.stdout:
-                    line = raw.rstrip("\r\n")
-                    if line.startswith("__WHISPER_FIM__"):
-                        try:
-                            return bool(json.loads(line.split(" ", 1)[1]).get("ok"))
-                        except Exception:
-                            return True
-                    if line.strip():
-                        append_log(log_tag, line.strip(), channel=channel)
-                        if on_line:
-                            on_line(line.strip())
-                # stdout fechou sem o marcador: processo morreu ou foi cancelado
-                self._proc = None
-                return False
+                return self._request(proc, req, log_tag, channel, on_line)
             except Exception as exc:
                 append_log(log_tag, f"Aviso no Whisper: {exc}", channel=channel)
                 self.stop()
@@ -732,9 +743,63 @@ class WhisperWorker:
                 self._busy = False
                 self._last_use = time.time()
 
+    def _request(
+        self,
+        proc: subprocess.Popen[str],
+        req: dict[str, Any],
+        log_tag: str,
+        channel: str,
+        on_line: Callable[[str], None] | None = None,
+    ) -> bool:
+        """Envia um pedido ao servidor e repassa a saída ao log até o marcador de fim."""
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.write(json.dumps(req) + "\n")
+        proc.stdin.flush()
+        for raw in proc.stdout:
+            line = raw.rstrip("\r\n")
+            if line.startswith("__WHISPER_FIM__"):
+                try:
+                    ok = bool(json.loads(line.split(" ", 1)[1]).get("ok"))
+                except Exception:
+                    ok = True
+                if ok:
+                    self._warm = True
+                return ok
+            if line.strip():
+                append_log(log_tag, line.strip(), channel=channel)
+                if on_line:
+                    on_line(line.strip())
+        # stdout fechou sem o marcador: processo morreu ou foi cancelado
+        self._proc = None
+        return False
+
+    def is_warm(self) -> bool:
+        """Processo vivo e com o modelo já carregado."""
+        return self.is_loaded() and self._warm
+
+    def preload(self, channel: str = "") -> None:
+        """Carrega o modelo antes do bloco fechar (sem transcrever). Não espera se estiver ocupado."""
+        if self.is_warm() or not self._job_lock.acquire(blocking=False):
+            return
+        try:
+            self._busy = True
+            self._last_use = time.time()
+            proc = self._ensure_proc()
+            append_log("WHISPER", "Bloco perto de fechar: carregando o Whisper com antecedência...", channel=channel)
+            modelo = str(load_channels_config().get("padroes", {}).get("whisper_model") or "auto")
+            self._request(proc, {"preload": True, "modelo": modelo}, "WHISPER", channel)
+        except Exception as exc:
+            append_log("WHISPER", f"Aviso ao pré-carregar o Whisper: {exc}", channel=channel)
+            self.stop()
+        finally:
+            self._busy = False
+            self._last_use = time.time()
+            self._job_lock.release()
+
     def stop(self) -> None:
         proc = self._proc
         self._proc = None
+        self._warm = False
         if proc is None or proc.poll() is not None:
             return
         try:
@@ -829,6 +894,15 @@ def _keep_models_loaded() -> dict[str, bool]:
     quando nenhum canal gravando usa aquilo de forma automática.
     """
     need = {"whisper": False, "ai": False}
+    for _name, ch_need in _recording_model_needs():
+        need["whisper"] = need["whisper"] or ch_need["whisper"]
+        need["ai"] = need["ai"] or ch_need["ai"]
+    return need
+
+
+def _recording_model_needs() -> list[tuple[str, dict[str, bool]]]:
+    """(canal, {'whisper','ai'}) de cada canal gravando, conforme o processamento automático dele."""
+    out: list[tuple[str, dict[str, bool]]] = []
     try:
         cfg = load_channels_config()
         padroes = cfg.get("padroes", {})
@@ -841,13 +915,99 @@ def _keep_models_loaded() -> dict[str, bool]:
             g = lambda k, d="manual": str(c.get(k) or padroes.get(k) or d).lower()  # noqa: E731
             auto_cut = g("modo_corte", g("modo_analise")) == "automatico"
             auto_tl = g("modo_lote") == "automatico"
-            if g("modo_transcricao") != "desativado" and (g("modo_transcricao") == "automatico" or auto_cut or auto_tl):
-                need["whisper"] = True
-            if g("ai_backend", "desabilitado") == "llamacpp" and (auto_cut or auto_tl):
-                need["ai"] = True
+            out.append((name, {
+                "whisper": g("modo_transcricao") != "desativado"
+                and (g("modo_transcricao") == "automatico" or auto_cut or auto_tl),
+                "ai": g("ai_backend", "desabilitado") == "llamacpp" and (auto_cut or auto_tl),
+            }))
     except Exception:
         pass
-    return need
+    return out
+
+
+# Quanto antes do bloco fechar o Whisper e a IA começam a carregar (o 1º bloco da live
+# pagava ~15-20 s de carregamento; dos seguintes em diante eles já ficam carregados).
+PRELOAD_BEFORE_BLOCK_END_S = 75.0
+
+
+def _model_preload_loop(stop_ev: threading.Event) -> None:
+    """Sobe Whisper/IA ~1 min antes do bloco fechar, para a análise começar sem esperar."""
+    while not stop_ev.wait(10.0):
+        try:
+            for name, need in _recording_model_needs():
+                if not (need["whisper"] or need["ai"]):
+                    continue
+                restante = RECORDER_MGR.block_remaining(name)
+                if restante is None or restante > PRELOAD_BEFORE_BLOCK_END_S:
+                    continue
+                if need["whisper"] and not WHISPER.is_warm():
+                    threading.Thread(target=WHISPER.preload, args=(name,), daemon=True, name="whisper-preload").start()
+                if need["ai"]:
+                    threading.Thread(target=_preload_llama, args=(name,), daemon=True, name="llama-preload").start()
+        except Exception:
+            pass
+
+
+CLIPS_SIMULTANEOS_NVENC = 2
+
+
+def _extract_clips(
+    src: Path,
+    jobs: list[tuple[Path, float, float]],
+    channel: str,
+    on_done: Callable[[Path, float, float], None],
+    cancel_ev: threading.Event | None = None,
+) -> None:
+    """Corta os clipes `jobs` = [(arquivo, início, duração)], chamando on_done na ordem.
+
+    O 1º sai sozinho (descobre se o NVENC funciona). Com NVENC os demais saem 2 por vez:
+    GPUs com mais de um codificador NVENC aceleram e com um só não perde tempo. Na CPU
+    (libx264) continua 1 por vez, para não pesar no PC durante a gravação.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from config import _CANCEL_LOCAL
+    from cortar_marcadores import _cortar_trecho, nvenc_funcionando
+
+    ev = cancel_ev or getattr(_CANCEL_LOCAL, "event", None)
+
+    def _one(job: tuple[Path, float, float]) -> tuple[Path, float, float]:
+        set_thread_cancel_event(ev)
+        if ev is not None and ev.is_set():
+            raise TaskCancelled()
+        _cortar_trecho(src, job[0], job[1], job[2], modo_copia=False, encoder="auto", channel=channel)
+        return job
+
+    if not jobs:
+        return
+    on_done(*_one(jobs[0]))
+    resto = jobs[1:]
+    if not resto:
+        return
+    workers = CLIPS_SIMULTANEOS_NVENC if nvenc_funcionando() else 1
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="clip") as ex:
+        for job in ex.map(_one, resto):  # resultados na ordem dos clipes
+            on_done(*job)
+
+
+_LLAMA_PRELOADING = threading.Lock()
+_PRELOAD_STOP = threading.Event()
+
+
+def _preload_llama(channel: str) -> None:
+    if not _LLAMA_PRELOADING.acquire(blocking=False):
+        return
+    try:
+        from llama_manager import ensure_llama_server_running, is_llama_server_healthy
+
+        if is_llama_server_healthy(timeout=1.0):
+            return
+        append_log("LLAMA", "Bloco perto de fechar: carregando a IA local com antecedência...", channel=channel)
+        ensure_llama_server_running(on_progress=lambda m: append_log("LLAMA", m, channel=channel))
+    except Exception:
+        pass  # sem log aqui (repetiria a cada 10 s); a análise do bloco avisa se a IA não subir
+    finally:
+        _LLAMA_PRELOADING.release()
 
 
 RECORDER_MGR = RecorderManager()
@@ -1411,7 +1571,7 @@ class AutoClipWatcher:
                 cfg = load_channels_config()
                 padroes = cfg.get("padroes", {})
                 from auto_clip import analyze_block, save_auto_markers
-                from cortar_marcadores import _cortar_trecho, _slugify
+                from cortar_marcadores import _slugify
                 from premiere_xml import probe_video
 
                 min_score_default = float(padroes.get("auto_clip_min_score", DEFAULT_AUTO_CLIP_SCORE))
@@ -1523,8 +1683,10 @@ class AutoClipWatcher:
                                 age = time.time() - mkv_path.stat().st_mtime
                             except OSError:
                                 continue
-                            if age < 15:
-                                continue  # bloco acabou de chegar em gravacoes/
+                            if age < 4:
+                                # O gravador só move o bloco para cá depois de fechado (grava em
+                                # 01_gravando/); a folga cobre só cópia manual ainda em andamento.
+                                continue
                             key = str(mkv_path)
                             fails, last_try = self._tr_failed.get(key, (0, 0.0))
                             if fails >= 2 and time.time() - last_try < 600:
@@ -1616,6 +1778,7 @@ class AutoClipWatcher:
                                     min_distance_sec=min_dist,
                                     dur_video=dur_video,
                                 )
+                                jobs: list[tuple[Path, float, float]] = []
                                 for idx, m in enumerate(top_momentos, start=1):
                                     center = float(m.get("segundo", 0))
                                     inicio, dur_corte = _compute_clip_window(center, dur_video, clip_dur)
@@ -1623,13 +1786,16 @@ class AutoClipWatcher:
                                         continue
                                     desc = str(m.get("descricao") or f"momento_{idx}")
                                     slug = _slugify(desc, max_len=36)
-                                    clip_file = out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4"
-                                    _cortar_trecho(mkv_path, clip_file, inicio, dur_corte, modo_copia=False, encoder="auto", channel=ch_name)
+                                    jobs.append((out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4", inicio, dur_corte))
 
+                                def _clip_ok(clip_file: Path, inicio: float, dur_corte: float) -> None:
+                                    nonlocal cortes_feitos
                                     srt_ok = _write_clip_srt(mkv_path, pre_dir, inicio, dur_corte, clip_file)
                                     lbl = "★ Clip e legenda (.srt) extraídos" if srt_ok else ("★ Clip extraído (sem fala no trecho)" if _resolve_transcript_json(mkv_path, pre_dir) else "★ Clip extraído (sem transcrição)")
                                     append_log("AUTO-CLIP", f"{lbl} ({format_mmss(inicio)} -> {format_mmss(inicio+dur_corte)}): {clip_file.name}", channel=ch_name)
                                     cortes_feitos += 1
+
+                                _extract_clips(mkv_path, jobs, ch_name, _clip_ok, cancel_ev=self._stop_event)
 
                                 deletar_bloco = bool((entry or {}).get("deletar_bloco_apos_clip", False))
                                 # Only delete the source block if the clip was made WITH transcript context.
@@ -1643,6 +1809,8 @@ class AutoClipWatcher:
                                         append_log("AUTO-CLIP", f"Gravação removida após os clipes para economizar espaço: {mkv_path.name}", channel=ch_name)
                                     except Exception as del_err:
                                         append_log("AUTO-CLIP", f"Aviso ao remover bloco da fila: {del_err}", channel=ch_name)
+                            except TaskCancelled:
+                                break  # app fechando
                             except Exception as exc:
                                 append_log("AUTO-CLIP", f"Aviso ao cortar clip: {exc}", channel=ch_name)
 
@@ -2874,7 +3042,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             set_thread_cancel_event(cancel_ev)
             try:
                 from auto_clip import analyze_block, save_auto_markers
-                from cortar_marcadores import _cortar_trecho, _slugify
+                from cortar_marcadores import _slugify
                 from premiere_xml import probe_video
 
                 cfg = load_channels_config()
@@ -3005,24 +3173,26 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                                 min_distance_sec=min_dist,
                                 dur_video=dur_video,
                             )
+                            jobs: list[tuple[Path, float, float]] = []
                             for idx, m in enumerate(top_momentos, start=1):
-                                if cancel_ev.is_set():
-                                    break
                                 center = float(m.get("segundo", 0))
                                 inicio, dur_corte = _compute_clip_window(center, dur_video, clip_dur)
                                 if dur_corte <= 2.0:
                                     continue
                                 desc = str(m.get("descricao") or f"momento_{idx}")
                                 slug = _slugify(desc, max_len=36)
-                                clip_file = out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4"
-                                _cortar_trecho(mkv_path, clip_file, inicio, dur_corte, modo_copia=False, encoder="auto", channel=channel)
+                                jobs.append((out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4", inicio, dur_corte))
 
+                            def _clip_ok(clip_file: Path, inicio: float, dur_corte: float) -> None:
+                                nonlocal cortes_total, cortes_bloco
                                 # Resolve transcript at cut time — file may have moved to a batch folder
                                 srt_ok = _write_clip_srt(mkv_path, pre_dir, inicio, dur_corte, clip_file)
                                 lbl = "★ Clip e legenda (.srt) salvos" if srt_ok else ("★ Clip salvo (sem fala no trecho)" if _resolve_transcript_json(mkv_path, pre_dir) else "★ Clip salvo (sem transcrição)")
                                 append_log("AUTO-CLIP", f"{lbl}: {clip_file.name}", channel=channel)
                                 cortes_total += 1
                                 cortes_bloco += 1
+
+                            _extract_clips(mkv_path, jobs, channel, _clip_ok, cancel_ev=cancel_ev)
 
                             deletar_bloco = bool((entry or {}).get("deletar_bloco_apos_clip", False))
                             if deletar_bloco and cortes_bloco > 0 and not is_from_lote and not cancel_ev.is_set():
@@ -3031,6 +3201,8 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                                     append_log("AUTO-CLIP", f"Gravação removida após os clipes para economizar espaço: {mkv_path.name}", channel=channel)
                                 except Exception as del_err:
                                     append_log("AUTO-CLIP", f"Aviso ao remover bloco da fila: {del_err}", channel=channel)
+                        except TaskCancelled:
+                            raise
                         except Exception as exc:
                             append_log("AUTO-CLIP", f"Erro ao cortar clip: {exc}", channel=channel)
 
@@ -4590,6 +4762,9 @@ def main(argv: list[str] | None = None) -> int:
 
     AUTO_TRANSCRIBE.start()
     AUTO_CLIP.start()
+    threading.Thread(
+        target=_model_preload_loop, args=(_PRELOAD_STOP,), daemon=True, name="model-preload"
+    ).start()
 
     def _ffmpeg_stable_check() -> None:
         try:
