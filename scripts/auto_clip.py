@@ -509,16 +509,58 @@ def _extract_transcript_snippet(
     if texts:
         return " ".join(texts).strip()[:max_len]
 
-    # Fallback: gap de silêncio maior que a janela — pega o segmento com
-    # o midpoint mais próximo do center, sem restrição de distância.
-    best_seg = min(
-        transcript_segs,
-        key=lambda s: abs(
-            (float(s.get("start", 0)) + float(s.get("end", s.get("start", 0)))) / 2.0
-            - center_sec
-        ),
-    )
+    # Fallback: gap de silêncio maior que a janela — pega o segmento com o midpoint
+    # mais próximo do center, desde que perto (senão o nome do clipe não tem a ver com ele).
+    def _dist(s: dict[str, Any]) -> float:
+        return abs((float(s.get("start", 0)) + float(s.get("end", s.get("start", 0)))) / 2.0 - center_sec)
+
+    best_seg = min(transcript_segs, key=_dist)
+    if _dist(best_seg) > 20.0:
+        return ""
     return str(best_seg.get("text", "")).strip()[:max_len]
+
+
+_QUOTE_RE = re.compile(r"[\"'“”‘’«»]([^\"'“”‘’«»]{8,})[\"'“”‘’«»]")
+
+
+def _norm_words(text: str) -> list[str]:
+    import unicodedata
+
+    t = unicodedata.normalize("NFKD", text.lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return re.findall(r"[a-z0-9]+", t)
+
+
+def _snap_ai_moment_to_quote(
+    descricao: str,
+    segundo: float,
+    transcript_segs: list[dict[str, Any]],
+) -> float:
+    """A IA às vezes erra o segundo do momento, mas cita a fala certa.
+
+    Se a descrição tem uma citação entre aspas, procura o trecho da transcrição que
+    mais combina com ela e usa o início desse trecho. Sem citação/combinação, mantém.
+    """
+    m = _QUOTE_RE.search(descricao or "")
+    if not m or not transcript_segs:
+        return segundo
+    quote = _norm_words(m.group(1))
+    if len(quote) < 3:
+        return segundo
+    qset = set(quote)
+    best_t, best_key = segundo, (0.0, 0)
+    # Janela de 1-3 segmentos consecutivos (a citação pode cruzar segmentos);
+    # no empate, a janela menor é a mais precisa.
+    for i in range(len(transcript_segs)):
+        words: list[str] = []
+        for j in range(i, min(i + 3, len(transcript_segs))):
+            words += _norm_words(str(transcript_segs[j].get("text", "")))
+            key = (len(qset & set(words)) / len(qset), -(j - i))
+            if key > best_key:
+                best_key = key
+                best_t = float(transcript_segs[i].get("start", segundo))
+    best_ratio = best_key[0]
+    return best_t if best_ratio >= 0.7 else segundo
 
 
 def analyze_block(
@@ -728,7 +770,9 @@ def analyze_block(
 
     for m in ai_momentos:
         momentos.append({
-            "segundo": float(m.get("segundo", 0)),
+            "segundo": _snap_ai_moment_to_quote(
+                str(m.get("descricao", "")), float(m.get("segundo", 0)), transcript_segs
+            ),
             "score": float(m.get("score", ai_score or 50)),
             "tipo": "ai",
             "descricao": str(m.get("descricao", "")),
@@ -809,6 +853,8 @@ def analyze_block(
         "audio_score": audio_score,
         "text_score": text_score,
         "has_transcript": bool(transcript_segs),
+        # A transcrição foi feita (mesmo que o Whisper não tenha achado fala): evita reanálises em loop.
+        "transcricao_usada": bool(transcript_path and transcript_path.exists()),
         "chat_score": chat_score,
         "visual_score": visual_score,
         "chat_lang": chat_lang,

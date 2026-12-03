@@ -27,6 +27,38 @@ O AutoClipStream consulta o GitHub Releases automaticamente (ou manualmente pelo
 
 ---
 
+## Como Funciona
+
+A aba **Gravacoes & Timelines** mostra quatro etapas por canal, cada uma com modo **Auto** ou **Manual**:
+
+1. **Gravacao** - grava a live em blocos MKV (padrao: 10 min). Com o canal offline, o gravador fica aguardando a live comecar.
+2. **Transcricao** - faster-whisper gera a transcricao (`.json`) e a legenda (`.srt`) de cada bloco.
+   - *Auto*: transcreve cada bloco assim que ele fecha.
+   - *Manual*: transcreve quando voce pede ou quando um corte precisa dela.
+   - *Desativado*: nunca usa o Whisper (analise so por audio, chat e cenas).
+3. **Cortes** - analisa audio, transcricao, chat e cenas (+ IA, se configurada) e extrai os melhores momentos como MP4 + SRT.
+4. **Timeline IA** - a IA escolhe os trechos e monta o XML para Premiere/DaVinci/CapCut, com uma legenda unica da timeline.
+
+**Cortes sempre usam a transcricao.** Em Auto ou Manual, antes de analisar um bloco o app transcreve o que faltar, para que a analise e a IA entendam a fala e cada clipe saia com sua legenda. So nao transcreve quando a transcricao esta **Desativada** no canal. Se o Whisper falhar, o bloco nao e clipado sem transcricao; o app tenta de novo depois.
+
+Os momentos sugeridos pela IA sao alinhados a fala citada na transcricao, para o corte cair no trecho certo.
+
+### Pastas de Cada Canal
+
+```text
+canais/<canal>/
+|-- gravando/              # bloco sendo gravado agora
+|-- gravacoes/             # blocos fechados (.mkv + .srt + .chat.jsonl lado a lado)
+|-- prontos_para_edicao/   # timelines prontas (ex.: 2026-12-01_14h05/ com XML, EDL, CapCut e legenda)
+|-- cortes/<bloco>/        # clipes MP4 + SRT e analise.json do bloco
+|-- descartados/
+`-- _sistema/              # (oculta) transcricoes, cache de frames, historico, estado da live
+```
+
+Pastas do layout antigo (`01_gravando`, `02_para_processar`, `04_para_edicao`, `05_cortes_extraidos`...) sao migradas automaticamente na primeira abertura, sem sobrescrever arquivos.
+
+---
+
 ## Estrutura do Repositorio
 
 ```text

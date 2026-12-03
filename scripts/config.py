@@ -807,8 +807,16 @@ def load_channels_config(config_path: Path | None = None) -> dict[str, Any]:
         if not path.exists():
             return {"padroes": {"modo_transcricao": DEFAULT_TRANSCRIPTION_MODE}, "canais": []}
 
-    raw_text = path.read_text(encoding="utf-8-sig")
-    data = json.loads(raw_text)
+    # Outro processo/thread pode estar gravando o arquivo: tenta de novo antes de falhar.
+    for attempt in range(5):
+        raw_text = path.read_text(encoding="utf-8-sig")
+        try:
+            data = json.loads(raw_text)
+            break
+        except json.JSONDecodeError:
+            if attempt == 4:
+                raise
+            time.sleep(0.1)
     if not isinstance(data, dict):
         raise ValueError(f"Configuração inválida em {path}: esperado objeto JSON.")
     data.setdefault("padroes", {})

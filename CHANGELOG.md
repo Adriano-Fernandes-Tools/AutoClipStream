@@ -24,6 +24,9 @@
 - Cada timeline pronta ganha uma legenda unica (`<canal>_<lote>_legenda.srt`) juntando as falas de todos os blocos, ja sincronizada com o XML. No Premiere ou no DaVinci, importe o arquivo e solte no inicio da timeline. Botao **CC** no grupo Exportar.
 
 ### Clipes
+- Clipes sempre usam a transcricao: em Auto ou Manual, o app transcreve o bloco antes de analisar (inclusive com o corte automatico ligado e a transcricao em Manual, e no botao Clipar). So pula o Whisper com a transcricao Desativada. Se o Whisper falhar, o bloco nao e clipado sem transcricao e o app tenta de novo em 10 min.
+- Momentos sugeridos pela IA sao alinhados a fala citada na transcricao (a IA acertava a frase mas errava o segundo, e o clipe saia sem a fala e sem legenda).
+- Clipes de picos de audio longe de qualquer fala nao recebem mais o nome de uma frase distante.
 - Botao **Clipar** em "Momentos detectados" para gerar o clipe de um momento especifico (some quando o momento ja virou clipe).
 - "Cancelar tarefa" interrompe de fato a geracao de cortes: encerra na hora o FFmpeg, a analise e o Whisper, e registra o cancelamento no log.
 - Nomes de pastas internas (`02_para_processar` etc.) trocados por descricoes legiveis na interface.
@@ -39,6 +42,11 @@
 - Momentos de clipes gerados no modo automatico (`auto_<bloco>`) agora aparecem como "clipados" no Analytics.
 - Removido o botao "Cancelar tarefa" duplicado do topo do canal (fica o da faixa de tarefa em andamento).
 - Marcadores feitos ao vivo passam a entrar na analise do lote (o campo do arquivo nao era reconhecido).
+- Painel Automacao alinhado aos cards de etapa: sai "Preparar p/ Edicao" (a Timeline IA ja prepara e gera o XML juntos), ordem Transcricao, Cortes, Timeline IA e textos atualizados. "Limpar fila pos-clip" virou "Excluir gravacao apos os clipes".
+- Com Timeline IA e Cortes em Auto, a gravacao so vai para a timeline depois de cortada (antes podia ser movida no meio da transcricao/corte), e so os blocos prontos sao movidos.
+- Excluir uma gravacao em uso pelo corte automatico dizia "excluida", mas so apagava a transcricao e deixava o video. Agora o app avisa que ela esta em uso.
+- Corte automatico entrava em loop reanalisando (e recortando) blocos em que o Whisper nao achou fala.
+- Erro "Expecting value" nos watchers ao salvar configuracoes: o `canais.json` agora e gravado de forma atomica.
 
 ## Versao 1.2.0
 ### Nova interface

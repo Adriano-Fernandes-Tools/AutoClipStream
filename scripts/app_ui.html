@@ -1542,43 +1542,34 @@ body.drawer-open .drawer { transform: none; }
       <button class="btn btn-sm" onclick="if (state.selectedChannel) openChannelModal(state.selectedChannel)">&#9998; Editar URL, bloco, qualidade e cookies</button>
 
       <div class="drawer-section">Automação</div>
-      <div class="mode-hint" style="margin-top:-4px;">Os modos também podem ser trocados direto no pipeline da tela do canal.</div>
+      <div class="mode-hint" style="margin-top:-4px;">Os mesmos modos Auto/Manual dos cards de etapa na tela do canal.</div>
 
     <div class="mode-box">
       <label class="side-label" style="padding:0;" for="modoTranscricaoSelect">Transcrição (Whisper)</label>
       <select id="modoTranscricaoSelect">
-        <option value="automatico">Automático (ao fechar bloco)</option>
-        <option value="manual">Manual (ao gerar cortes ou transcrever)</option>
+        <option value="automatico">Automático (ao fechar cada bloco)</option>
+        <option value="manual">Manual (ao transcrever ou gerar cortes)</option>
         <option value="desativado">Desativado (sem Whisper)</option>
       </select>
-      <div id="modoTranscricaoHint" class="mode-hint">Pré-transcreve cada bloco ao fechar</div>
+      <div id="modoTranscricaoHint" class="mode-hint">Transcreve cada bloco assim que ele fecha</div>
     </div>
 
     <div class="mode-box">
-      <label class="side-label" style="padding:0;" for="modoLoteSelect">Preparar p/ Edição</label>
-      <select id="modoLoteSelect">
-        <option value="automatico">Automático (prepara ao fechar o bloco)</option>
-        <option value="manual">Manual (ao clicar em Preparar p/ Edição)</option>
-      </select>
-      <div id="modoLoteHint" class="mode-hint">Prepara para edição apenas quando acionado</div>
-    </div>
-
-    <div class="mode-box">
-      <label class="side-label" style="padding:0;" for="modoXmlSelect">Timeline com IA (XML / EDL / CapCut)</label>
-      <select id="modoXmlSelect">
-        <option value="automatico">Automático (Gera XML com IA ao fechar lote)</option>
-        <option value="manual">Manual (Sob demanda)</option>
-      </select>
-      <div id="modoXmlHint" class="mode-hint">Analisa com IA e gera XML do Premiere automaticamente ao fechar o lote</div>
-    </div>
-
-    <div class="mode-box">
-      <label class="side-label" style="padding:0;" for="modoCorteSelect">Criação de Cortes (Clipes)</label>
+      <label class="side-label" style="padding:0;" for="modoCorteSelect">Cortes (clipes)</label>
       <select id="modoCorteSelect">
-        <option value="automatico">Automático (Corta ao vivo ao fechar)</option>
-        <option value="manual">Manual (Gera clipes sob demanda)</option>
+        <option value="automatico">Automático (ao fechar cada bloco)</option>
+        <option value="manual">Manual (botão Gerar cortes)</option>
       </select>
-      <div id="modoCorteHint" class="mode-hint">Analisa e extrai clipes MP4 automaticamente</div>
+      <div id="modoCorteHint" class="mode-hint">Transcreve, analisa e extrai os clipes de cada bloco</div>
+    </div>
+
+    <div class="mode-box">
+      <label class="side-label" style="padding:0;" for="modoXmlSelect">Timeline IA (XML / EDL / CapCut)</label>
+      <select id="modoXmlSelect">
+        <option value="automatico">Automático (ao fechar cada bloco)</option>
+        <option value="manual">Manual (botão XML)</option>
+      </select>
+      <div id="modoXmlHint" class="mode-hint">A IA monta a timeline quando o bloco fecha</div>
     </div>
 
     <div class="drawer-section">Inteligência artificial</div>
@@ -1637,10 +1628,10 @@ body.drawer-open .drawer { transform: none; }
     <div class="drawer-section">Armazenamento</div>
     <div class="mode-box">
       <label style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-size:11px;color:var(--text);" for="sideDeleteBlockAfterClip">
-        <span>Limpar fila pós-clip</span>
+        <span>Excluir gravação após os clipes</span>
         <input id="sideDeleteBlockAfterClip" type="checkbox" style="width:14px;height:14px;accent-color:var(--accent);cursor:pointer;">
       </label>
-      <div class="mode-hint" style="margin-top:2px;">Exclui o bloco bruto da fila após cortar os MP4s deste canal</div>
+      <div class="mode-hint" style="margin-top:2px;">Apaga o vídeo da gravação depois que os clipes (com transcrição) forem cortados, para economizar espaço</div>
     </div>
     </div>
   </aside>
@@ -2276,9 +2267,9 @@ function renderSidebar() {
     sel.value = modo;
   }
   if (hint) {
-    if (modo === 'automatico') hint.textContent = 'Pré-transcreve cada bloco ao fechar';
-    else if (modo === 'desativado') hint.textContent = 'Análise rápida sem transcrição Whisper';
-    else hint.textContent = 'Transcreve sob demanda ao gerar cortes';
+    if (modo === 'automatico') hint.textContent = 'Transcreve cada bloco assim que ele fecha';
+    else if (modo === 'desativado') hint.textContent = 'Nunca usa o Whisper: cortes só por áudio, chat e cenas, sem legenda';
+    else hint.textContent = 'Transcreve quando você pede; os cortes sempre transcrevem antes, se faltar';
   }
 
   const rawModoCorte = (curCh?.modo_corte || data.padroes?.modo_corte || (data.padroes?.modo_analise === 'automatico' ? 'automatico' : 'manual')).toLowerCase();
@@ -2289,26 +2280,16 @@ function renderSidebar() {
     selCorte.value = modoCorte;
   }
   if (hintCorte) {
+    const semWhisper = modo === 'desativado';
     hintCorte.textContent = modoCorte === 'automatico'
-      ? 'Corta clipes MP4 ao vivo ao fechar bloco'
-      : 'Corta sob demanda (ao clicar "Gerar Cortes")';
+      ? (semWhisper ? 'Analisa (áudio, chat e cenas) e extrai os clipes de cada bloco' : 'Transcreve (se faltar), analisa e extrai os clipes de cada bloco')
+      : (semWhisper ? 'Clipes ao clicar em Gerar cortes ou Clipar' : 'Clipes ao clicar em Gerar cortes ou Clipar (transcreve antes, se faltar)');
   }
 
-  const rawModoLote = (curCh?.modo_lote || data.padroes?.modo_lote || 'manual').toLowerCase();
-  const modoLote = rawModoLote === 'automatico' ? 'automatico' : 'manual';
-  const selLote = document.getElementById('modoLoteSelect');
-  const hintLote = document.getElementById('modoLoteHint');
-  if (selLote && document.activeElement !== selLote && selLote.value !== modoLote) {
-    selLote.value = modoLote;
-  }
-  if (hintLote) {
-    hintLote.textContent = modoLote === 'automatico'
-      ? 'Prepara para edição ao fechar o bloco'
-      : 'Prepara sob demanda (ao clicar "Preparar p/ Edição")';
-  }
-
-  const rawModoXml = (curCh?.modo_xml || data.padroes?.modo_xml || 'manual').toLowerCase();
-  const modoXml = rawModoXml === 'automatico' ? 'automatico' : 'manual';
+  // Timeline IA = preparar + XML juntos (como no card da tela do canal)
+  const autoLote = (curCh?.modo_lote || data.padroes?.modo_lote || 'manual').toLowerCase() === 'automatico';
+  const autoXml = (curCh?.modo_xml || data.padroes?.modo_xml || 'manual').toLowerCase() === 'automatico';
+  const modoXml = autoLote && autoXml ? 'automatico' : 'manual';
   const selXml = document.getElementById('modoXmlSelect');
   const hintXml = document.getElementById('modoXmlHint');
   if (selXml && document.activeElement !== selXml && selXml.value !== modoXml) {
@@ -2316,8 +2297,8 @@ function renderSidebar() {
   }
   if (hintXml) {
     hintXml.textContent = modoXml === 'automatico'
-      ? 'Gera XML com IA ao fechar lote'
-      : 'Gera XML sob demanda ("Analisar com IA e Gerar XML")';
+      ? 'A IA monta a timeline quando o bloco fecha (depois dos cortes, se estiverem em Auto)'
+      : 'Timeline só ao clicar em XML na gravação';
   }
 
   const aiBackend = (curCh?.ai_backend || data.padroes?.ai_backend || 'desabilitado').toLowerCase();
@@ -3811,9 +3792,11 @@ document.getElementById('modoTranscricaoSelect').onchange = async (e) => {
       body: JSON.stringify({ channel: targetChannel, modo_transcricao: modo }),
     });
     showToast(
-      modo === 'automatico'
-        ? `${targetChannel ? `[${targetChannel}] ` : ''}Transcrição automática ativada.`
-        : `${targetChannel ? `[${targetChannel}] ` : ''}Transcrição manual ativada (sob demanda).`
+      `${targetChannel ? `[${targetChannel}] ` : ''}` + (
+        modo === 'automatico' ? 'Transcrição automática: cada bloco é transcrito ao fechar.'
+        : modo === 'desativado' ? 'Transcrição desativada: cortes sem Whisper e sem legenda.'
+        : 'Transcrição manual: sob demanda (os cortes transcrevem antes, se faltar).'
+      )
     );
     await refreshState();
   } catch (err) {
@@ -3832,28 +3815,8 @@ document.getElementById('modoCorteSelect').onchange = async (e) => {
     });
     showToast(
       modo === 'automatico'
-        ? `${targetChannel ? `[${targetChannel}] ` : ''}Cortes automáticos ativados (ao fechar bloco).`
-        : `${targetChannel ? `[${targetChannel}] ` : ''}Cortes manuais: sob demanda ("Gerar Cortes").`
-    );
-    await refreshState();
-  } catch (err) {
-    showToast(err.message);
-    await refreshState();
-  }
-};
-
-document.getElementById('modoLoteSelect').onchange = async (e) => {
-  const modo = e.target.value;
-  const targetChannel = state.selectedChannel || null;
-  try {
-    await api('/api/settings', {
-      method: 'POST',
-      body: JSON.stringify({ channel: targetChannel, modo_lote: modo }),
-    });
-    showToast(
-      modo === 'automatico'
-        ? `${targetChannel ? `[${targetChannel}] ` : ''}Lote automático ativado (ao fechar bloco).`
-        : `${targetChannel ? `[${targetChannel}] ` : ''}Preparo manual: sob demanda ("Preparar p/ Edição").`
+        ? `${targetChannel ? `[${targetChannel}] ` : ''}Cortes automáticos: cada bloco é cortado ao fechar.`
+        : `${targetChannel ? `[${targetChannel}] ` : ''}Cortes manuais: ao clicar em Gerar cortes.`
     );
     await refreshState();
   } catch (err) {
@@ -3866,14 +3829,15 @@ document.getElementById('modoXmlSelect').onchange = async (e) => {
   const modo = e.target.value;
   const targetChannel = state.selectedChannel || null;
   try {
+    // Timeline IA = preparar + XML juntos (mesmo comportamento do card na tela do canal)
     await api('/api/settings', {
       method: 'POST',
-      body: JSON.stringify({ channel: targetChannel, modo_xml: modo }),
+      body: JSON.stringify({ channel: targetChannel, modo_lote: modo, modo_xml: modo }),
     });
     showToast(
       modo === 'automatico'
-        ? `${targetChannel ? `[${targetChannel}] ` : ''}Geração automática de XML ativada ao fechar lote.`
-        : `${targetChannel ? `[${targetChannel}] ` : ''}Geração de XML manual: sob demanda.`
+        ? `${targetChannel ? `[${targetChannel}] ` : ''}A timeline com IA será montada sozinha quando cada bloco fechar.`
+        : `${targetChannel ? `[${targetChannel}] ` : ''}Timeline com IA só quando você clicar em XML.`
     );
     await refreshState();
   } catch (err) {
@@ -3892,7 +3856,7 @@ if (sideDelCb) {
         method: 'POST',
         body: JSON.stringify({ channel: targetChannel, deletar_bloco_apos_clip: deletar }),
       });
-      showToast(`${targetChannel ? `[${targetChannel}] ` : ''}Limpar fila pós-clip: ${deletar ? 'Ativado' : 'Desativado'}`);
+      showToast(`${targetChannel ? `[${targetChannel}] ` : ''}Excluir gravação após os clipes: ${deletar ? 'ativado' : 'desativado'}`);
       await refreshState();
     } catch (err) {
       showToast(err.message);
