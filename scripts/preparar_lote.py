@@ -89,6 +89,27 @@ def _carregar_modelo_whisper(model_name: str, device_override: str | None = None
     return load_whisper_model_resilient(model_name=model_name, device_override=device_override)
 
 
+WHISPER_BATCH_SIZE = 8  # 8 e 16 deram o mesmo tempo; 8 usa menos memória de vídeo
+
+
+def _batched_pipeline(model: Any) -> Any:
+    """Pipeline em lote do faster-whisper para modelos na GPU (None na CPU ou se desligado)."""
+    if getattr(model, "_acs_batched_off", False):
+        return None
+    try:
+        if str(getattr(getattr(model, "model", None), "device", "")).lower() != "cuda":
+            return None
+        pipe = getattr(model, "_acs_batched", None)
+        if pipe is None:
+            from faster_whisper import BatchedInferencePipeline
+
+            pipe = BatchedInferencePipeline(model=model)
+            setattr(model, "_acs_batched", pipe)
+        return pipe
+    except Exception:
+        return None
+
+
 def _transcrever_video(
     model: Any,
     video_path: Path,
@@ -96,23 +117,47 @@ def _transcrever_video(
     duration_fallback: float,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Transcreve um bloco de vídeo e devolve (segmentos, metadados)."""
-    raw_segments, info = model.transcribe(
-        str(video_path),
-        language=language,
-        beam_size=WHISPER_BEAM_SIZE,
-        condition_on_previous_text=False,
-        word_timestamps=True,
-        vad_filter=VAD_ENABLED,
-        vad_parameters={
-            "threshold": VAD_THRESHOLD,
-            "min_speech_duration_ms": VAD_MIN_SPEECH_MS,
-            "min_silence_duration_ms": VAD_MIN_SILENCE_MS,
-            "speech_pad_ms": VAD_SPEECH_PAD_MS,
-        },
-    )
+    vad_parameters = {
+        "threshold": VAD_THRESHOLD,
+        "min_speech_duration_ms": VAD_MIN_SPEECH_MS,
+        "min_silence_duration_ms": VAD_MIN_SILENCE_MS,
+        "speech_pad_ms": VAD_SPEECH_PAD_MS,
+    }
+    raw_list: list[Any] | None = None
+    info: Any = None
+    batched = _batched_pipeline(model)
+    if batched is not None:
+        # GPU: transcreve vários trechos de fala de uma vez (bloco real de 10 min: 34 s -> 20 s,
+        # mesmo texto e tempos). Se faltar memória de vídeo, cai para o modo normal.
+        try:
+            gen, info = batched.transcribe(
+                str(video_path),
+                language=language,
+                beam_size=WHISPER_BEAM_SIZE,
+                word_timestamps=True,
+                vad_filter=True,
+                vad_parameters=vad_parameters,
+                batch_size=WHISPER_BATCH_SIZE,
+            )
+            raw_list = list(gen)
+        except Exception as exc:
+            print(f"  [AVISO] Whisper em lote falhou ({str(exc)[:120]}); usando o modo normal.")
+            setattr(model, "_acs_batched_off", True)
+            raw_list = None
+    if raw_list is None:
+        gen, info = model.transcribe(
+            str(video_path),
+            language=language,
+            beam_size=WHISPER_BEAM_SIZE,
+            condition_on_previous_text=False,
+            word_timestamps=True,
+            vad_filter=VAD_ENABLED,
+            vad_parameters=vad_parameters,
+        )
+        raw_list = list(gen)
 
     segmentos: list[dict[str, Any]] = []
-    for seg in raw_segments:
+    for seg in raw_list:
         txt = _limpar_alucinacoes(seg.text.strip())
         if not txt:
             continue
@@ -388,6 +433,7 @@ def pre_transcrever_arquivos(
     video_paths: list[Path],
     whisper_model_name: str,
     language: str | None,
+    model_holder: dict[str, Any] | None = None,
 ) -> int:
     """Pré-transcreve blocos fechados na fila salvando cache atômico em _pre_transcricoes/."""
     agora = time.time()
@@ -407,7 +453,18 @@ def pre_transcrever_arquivos(
         print("Nenhum bloco pendente para pré-transcrição.")
         return 0
 
-    model = _carregar_modelo_whisper(whisper_model_name)
+    if model_holder is not None:
+        # Servidor Whisper: reaproveita o modelo já carregado (recarrega só se a config mudou).
+        key = _whisper_config_key(whisper_model_name)
+        if model_holder.get("model") is None or model_holder.get("key") != key:
+            model_holder["model"] = None
+            model_holder["model"] = _carregar_modelo_whisper(whisper_model_name)
+            model_holder["key"] = key
+        else:
+            print("Whisper já carregado na memória (sem recarregar o modelo).")
+        model = model_holder["model"]
+    else:
+        model = _carregar_modelo_whisper(whisper_model_name)
     concluidos = 0
 
     for idx, vp in enumerate(pendentes, start=1):
@@ -471,6 +528,55 @@ def pre_transcrever_arquivos(
     return concluidos
 
 
+def _whisper_config_key(whisper_model_name: str) -> str:
+    """Identifica modelo/dispositivo configurados: se mudarem, o servidor recarrega o modelo."""
+    try:
+        padroes = load_channels_config().get("padroes", {})
+        return json.dumps([whisper_model_name, list(resolve_whisper_settings(padroes))])
+    except Exception:
+        return whisper_model_name
+
+
+WHISPER_SERVER_DONE = "__WHISPER_FIM__"
+
+
+def servidor_whisper() -> int:
+    """Processo residente: carrega o Whisper uma vez e transcreve os pedidos que chegam pelo stdin.
+
+    Cada linha de entrada é um JSON {"videos": [...], "modelo": "auto", "idioma": "pt"|null}.
+    Ao terminar cada pedido imprime `__WHISPER_FIM__ {"ok": bool, "concluidos": n}`.
+    O app encerra o processo (liberando RAM/VRAM) depois de um tempo sem uso.
+    """
+    try:
+        sys.stdout.reconfigure(line_buffering=True)  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    holder: dict[str, Any] = {"model": None, "key": None}
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        ok, concluidos = True, 0
+        try:
+            req = json.loads(raw)
+            idioma = req.get("idioma")
+            language = None if (not idioma or str(idioma).lower() == "auto") else str(idioma)
+            concluidos = pre_transcrever_arquivos(
+                video_paths=[Path(p) for p in req.get("videos") or []],
+                whisper_model_name=str(req.get("modelo") or "auto"),
+                language=language,
+                model_holder=holder,
+            )
+        except Exception as exc:
+            ok = False
+            print(f"[ERRO] Falha na transcrição: {exc}")
+            import traceback
+
+            traceback.print_exc(file=sys.stdout)
+        print(f"{WHISPER_SERVER_DONE} {json.dumps({'ok': ok, 'concluidos': concluidos})}", flush=True)
+    return 0
+
+
 def parse_srt_to_segments(srt_path: Path) -> list[dict[str, Any]]:
     """Converte arquivo .srt existente em lista de segmentos Whisper."""
     if not srt_path.exists():
@@ -522,8 +628,9 @@ def _carregar_pre_transcricao(
             if isinstance(data, dict) and isinstance(data.get("segments"), list):
                 segmentos = data["segments"]
                 idioma = str(data.get("language") or language or "pt")
-                if segmentos:
-                    return segmentos, idioma
+                # Lista vazia também vale: o Whisper já rodou e o bloco não tem fala
+                # (antes transcrevia de novo, carregando outro Whisper, para dar o mesmo vazio).
+                return segmentos, idioma
         except Exception:
             pass
 
@@ -852,11 +959,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="VIDEO",
         help="Pré-transcreve vídeos na fila (02_para_processar/) salvando cache em _pre_transcricoes/.",
     )
+    parser.add_argument(
+        "--servidor-whisper",
+        action="store_true",
+        help="Mantém o Whisper carregado e transcreve pedidos JSON recebidos pelo stdin (uso interno do app).",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.servidor_whisper:
+        return servidor_whisper()
     language = None if (args.idioma is None or args.idioma.lower() == "auto") else args.idioma
 
     if args.pre_transcrever is not None:

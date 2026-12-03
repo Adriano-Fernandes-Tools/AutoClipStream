@@ -1,5 +1,28 @@
 # Changelog
 
+## Versao 1.3.2
+### Biblioteca de cortes mais leve
+- Selecionar um clipe troca so o player: a lista nao e recriada, as miniaturas nao recarregam e a rolagem fica onde estava.
+- As atualizacoes automaticas da tela (gravacao ao vivo, tarefas) nao recriam mais a biblioteca nem o player.
+- Miniaturas viraram imagens JPG pequenas geradas uma vez e guardadas em cache (`_sistema/cache/clip_thumbs`), carregadas so quando aparecem na tela. Antes cada item abria o proprio video (ate 80 ao mesmo tempo).
+- "Limpar fila pos-clip" renomeado para "Excluir gravacao apos os clipes" tambem na faixa do canal e nas configuracoes.
+
+### Whisper e IA local descarregam quando nao estao em uso
+- O Whisper agora fica carregado entre um bloco e outro (antes cada transcricao abria um processo novo e recarregava o modelo).
+- Whisper e IA local (llama.cpp) sao descarregados da memoria (RAM/VRAM) depois de um tempo sem uso: 10 min por padrao, ajustavel em Inteligencia artificial > "Descarregar Whisper e IA sem uso" (5, 10, 30 min, 1 hora ou nunca). Eles sobem sozinhos no proximo uso e nunca sao descarregados no meio de uma transcricao ou resposta.
+- Enquanto algum canal grava com transcricao, cortes ou timeline em automatico, os modelos que ele usa ficam carregados (o proximo bloco vai precisar deles); a contagem so comeca quando a gravacao para.
+
+### App mais leve
+- A atualizacao da tela (a cada 2 s) ficou cerca de 3x mais rapida: as pastas do canal nao sao mais recriadas a cada consulta, o `canais.json` so e relido quando muda e as pastas de cortes sao lidas uma vez por canal, em vez de varias vezes por gravacao.
+- Abrir o app nao espera mais medir a duracao de todas as gravacoes (era ~4 s com 25 gravacoes); as duracoes aparecem em seguida.
+- Analise de audio dos cortes ~8x mais rapida (87 s -> 11 s num bloco de 10 min): o ffmpeg nao decodifica mais o video so para medir o som, volume geral e picos saem de uma unica leitura e a medicao de volume usa `ebur128` (mesmo valor em LUFS, sem reamostrar a 192 kHz).
+- Deteccao de cenas (a etapa mais pesada da analise, ~40 s por bloco) nao fica mais na fila: com o Whisper na GPU ela comeca enquanto ele transcreve, senao roda junto com o audio e a IA. O resultado fica salvo em `_sistema/cache/cenas` (Gerar cortes de novo nao recalcula). Analise de um bloco de 10 min: ~54 s -> ~43 s, ou ~12 s quando as cenas ja ficaram prontas durante o Whisper. Ela tambem roda com prioridade baixa (nao disputa CPU com a gravacao) e o tempo limite acompanha o tamanho do bloco (em PCs mais fracos desistia em 2 min e o bloco ficava sem cenas).
+- Whisper na GPU transcreve varios trechos de fala de uma vez (modo em lote do faster-whisper): bloco real de 10 min em 21 s em vez de 34 s, com o mesmo texto e os mesmos tempos das falas. Na CPU continua no modo normal; se faltar memoria de video, volta sozinho para o modo normal.
+- Timeline IA de blocos ainda sem transcricao usa o Whisper que ja esta carregado, em vez de abrir outro. Blocos sem fala (transcricao vazia) nao sao mais transcritos de novo na timeline.
+- Com a janela minimizada ou escondida, a tela atualiza a cada 30 s em vez de 2 s (volta ao normal na hora ao reabrir).
+- A cada atualizacao a tela recebe so as linhas novas do log, em vez de repetir ate 150 linhas por canal (~26 KB -> ~9 KB por consulta).
+- O Whisper vai direto ao modo que a GPU suporta (ex.: `int8` em placas sem float16), sem as tentativas e avisos a cada transcricao.
+
 ## Versao 1.3.1
 ### Cortes sempre com transcricao
 - Clipes sempre usam a transcricao: em Auto ou Manual, o app transcreve o bloco antes de analisar (inclusive com o corte automatico ligado e a transcricao em Manual, e no botao Clipar). So pula o Whisper com a transcricao Desativada. Se o Whisper falhar, o bloco nao e clipado sem transcricao e o app tenta de novo em 10 min.

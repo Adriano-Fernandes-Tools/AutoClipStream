@@ -32,6 +32,16 @@ LLAMA_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?p
 
 _SERVER_LOCK = threading.Lock()
 _SERVER_PROC: subprocess.Popen[str] | None = None
+
+# Descarrega o modelo (encerra o llama-server iniciado pelo app) depois de um tempo sem uso.
+DEFAULT_IDLE_UNLOAD_MINUTES = 10
+_LAST_USE = 0.0
+_BUSY = 0
+_USAGE_LOCK = threading.Lock()
+_IDLE_THREAD: threading.Thread | None = None
+_ON_UNLOAD: Callable[[str], None] | None = None
+_KEEP_ALIVE: Callable[[], bool] | None = None
+
 _INSTALL_LOCK = threading.Lock()
 _INSTALL_STATE: dict[str, Any] = {
     "installing": False,
@@ -361,6 +371,7 @@ def ensure_llama_server_running(
     wait_seconds: float = 45.0,
 ) -> str:
     """Garante que o llama-server.exe esteja rodando e retorna a URL base /v1."""
+    touch_llama_usage()
     if is_llama_server_healthy(timeout=1.5):
         return f"{LLAMA_SERVER_URL}/v1"
 
@@ -368,6 +379,7 @@ def ensure_llama_server_running(
         global _SERVER_PROC
         if is_llama_server_healthy(timeout=1.5):
             return f"{LLAMA_SERVER_URL}/v1"
+        _start_idle_watcher()
 
         exe = get_llama_server_exe()
         model_path, model_info = get_recommended_gguf_path()
@@ -411,6 +423,96 @@ def ensure_llama_server_running(
             time.sleep(0.6)
 
         raise TimeoutError("llama-server não respondeu ao healthcheck dentro do tempo limite.")
+
+
+def touch_llama_usage() -> None:
+    """Marca que a IA local acabou de ser usada (zera o contador de ociosidade)."""
+    global _LAST_USE
+    with _USAGE_LOCK:
+        _LAST_USE = time.time()
+
+
+class llama_busy:
+    """Contexto que impede o descarregamento enquanto uma requisição à IA está em andamento."""
+
+    def __enter__(self) -> "llama_busy":
+        global _BUSY
+        with _USAGE_LOCK:
+            _BUSY += 1
+        touch_llama_usage()
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        global _BUSY
+        with _USAGE_LOCK:
+            _BUSY = max(0, _BUSY - 1)
+        touch_llama_usage()
+
+
+def set_unload_callback(cb: Callable[[str], None] | None) -> None:
+    """Função chamada (com uma mensagem) quando a IA é descarregada por ociosidade."""
+    global _ON_UNLOAD
+    _ON_UNLOAD = cb
+
+
+def set_keep_alive_check(fn: Callable[[], bool] | None) -> None:
+    """Função que diz se a IA deve continuar carregada mesmo ociosa (ex.: canal gravando
+    com cortes automáticos — o próximo bloco vai precisar dela)."""
+    global _KEEP_ALIVE
+    _KEEP_ALIVE = fn
+
+
+def _keep_alive() -> bool:
+    if _KEEP_ALIVE is None:
+        return False
+    try:
+        return bool(_KEEP_ALIVE())
+    except Exception:
+        return False
+
+
+def get_idle_unload_minutes() -> int:
+    """Minutos sem uso antes de descarregar (padroes.ia_descarregar_minutos; 0 = nunca)."""
+    try:
+        from config import load_channels_config
+
+        raw = load_channels_config().get("padroes", {}).get("ia_descarregar_minutos", DEFAULT_IDLE_UNLOAD_MINUTES)
+        return max(0, int(raw))
+    except Exception:
+        return DEFAULT_IDLE_UNLOAD_MINUTES
+
+
+def _start_idle_watcher() -> None:
+    global _IDLE_THREAD
+    if _IDLE_THREAD is not None and _IDLE_THREAD.is_alive():
+        return
+    _IDLE_THREAD = threading.Thread(target=_idle_loop, name="llama-idle-unload", daemon=True)
+    _IDLE_THREAD.start()
+
+
+def _idle_loop() -> None:
+    while True:
+        time.sleep(20)
+        proc = _SERVER_PROC
+        if proc is None or proc.poll() is not None:
+            return  # servidor parado: o watcher sobe de novo no próximo start
+        minutes = get_idle_unload_minutes()
+        if minutes <= 0:
+            continue
+        if _keep_alive():
+            touch_llama_usage()  # a contagem recomeça quando a gravação parar
+            continue
+        with _USAGE_LOCK:
+            idle = time.time() - _LAST_USE
+            busy = _BUSY
+        if busy == 0 and idle >= minutes * 60:
+            stop_llama_server()
+            if _ON_UNLOAD:
+                try:
+                    _ON_UNLOAD(f"IA local descarregada após {minutes} min sem uso (memória liberada). Ela sobe sozinha na próxima análise.")
+                except Exception:
+                    pass
+            return
 
 
 def stop_llama_server() -> None:

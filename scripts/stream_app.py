@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import collections
+import concurrent.futures
 import ctypes
 import errno
 import importlib
@@ -40,7 +41,7 @@ from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 # Ensure script directory is available in module search path
 _SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -117,6 +118,7 @@ UI_FILE = SCRIPTS_DIR / "app_ui.html"
 
 LOGS_LOCK = threading.Lock()
 LOG_SEQ = 0
+LOG_EPOCH = 1  # muda quando os logs são limpos (a interface pede tudo de novo)
 LOGS_GLOBAL: collections.deque[dict[str, Any]] = collections.deque(maxlen=250)
 LOGS_BY_CHANNEL: dict[str, collections.deque[dict[str, Any]]] = {}
 
@@ -160,19 +162,36 @@ logging.getLogger("cortar_marcadores").addHandler(_app_log_handler)
 logging.getLogger("cortar_marcadores").setLevel(logging.WARNING)
 
 
-def get_logs_payload(channels: list[str], limit: int = 150) -> dict[str, Any]:
-    """Retorna os logs globais e os logs individuais de cada canal ativo."""
+def get_logs_payload(channels: list[str], limit: int = 150, after: int = 0, epoch: int = -1) -> dict[str, Any]:
+    """Retorna os logs globais e os logs individuais de cada canal ativo.
+
+    Com `after` (último id que a interface já tem) e o mesmo `epoch`, manda só as
+    linhas novas (`incremental`), em vez de repetir até 150 linhas por canal a cada 2 s.
+    """
     with LOGS_LOCK:
-        g_logs = list(LOGS_GLOBAL)[-limit:]
-        ch_logs = {ch: list(LOGS_BY_CHANNEL.get(ch, ()))[-limit:] for ch in channels}
-    return {
-        "global": g_logs,
-        "channels": ch_logs,
-    }
+        incremental = after > 0 and epoch == LOG_EPOCH and after <= LOG_SEQ
+
+        def _pick(buf: Any) -> list[dict[str, Any]]:
+            items = list(buf)
+            if incremental:
+                items = [it for it in items if it["id"] > after]
+            return items[-limit:]
+
+        g_logs = _pick(LOGS_GLOBAL)
+        ch_logs = {ch: _pick(LOGS_BY_CHANNEL.get(ch, ())) for ch in channels}
+        return {
+            "global": g_logs,
+            "channels": ch_logs,
+            "incremental": incremental,
+            "epoch": LOG_EPOCH,
+            "last_id": LOG_SEQ,
+        }
 
 
 def clear_logs(channel: str = "") -> None:
+    global LOG_EPOCH
     with LOGS_LOCK:
+        LOG_EPOCH += 1  # a interface volta a pedir a lista completa
         if channel and channel in LOGS_BY_CHANNEL:
             LOGS_BY_CHANNEL[channel].clear()
         elif not channel or channel == "global":
@@ -378,6 +397,7 @@ class JobManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._current_proc: subprocess.Popen[str] | None = None
+        self._whisper_cancel: threading.Event | None = None
         self._state: dict[str, Any] = {
             "running": False,
             "kind": "",
@@ -394,6 +414,17 @@ class JobManager:
 
     def cancel_job(self) -> tuple[bool, str]:
         """Cancela a tarefa em execução de forma forçada e limpa a árvore de processos."""
+        with self._lock:
+            whisper_ev = self._whisper_cancel
+            if self._state["running"] and whisper_ev is not None:
+                kind = self._state["kind"]
+                channel = self._state["channel"]
+            else:
+                whisper_ev = None
+        if whisper_ev is not None:
+            append_log(kind.upper(), "Cancelamento de tarefa solicitado pelo usuário...", channel=channel)
+            whisper_ev.set()
+            return True, "Tarefa cancelada com sucesso."
         with self._lock:
             if not self._state["running"] or self._current_proc is None:
                 return False, "Nenhuma tarefa em execução para cancelar."
@@ -452,7 +483,26 @@ class JobManager:
                 "last_exit_code": None,
             }
 
+        if stem == "preparar_lote" and "--pre-transcrever" in script_args:
+            # Transcrição: usa o Whisper residente (modelo já carregado) em vez de abrir outro processo.
+            videos = _resolve_pre_transcribe_targets(script_args)
+            with self._lock:
+                self._whisper_cancel = threading.Event()
+            threading.Thread(
+                target=self._run_whisper_job, args=(kind, channel, videos), name=f"job-{kind}", daemon=True
+            ).start()
+            return True, f"Tarefa '{kind}' iniciada."
+
         cmd = build_script_command(script_name, *script_args)
+        if stem == "preparar_lote" and "--sem-whisper" not in script_args:
+            # Timeline IA: blocos ainda sem transcrição são transcritos antes pelo Whisper
+            # residente; o preparar_lote só reaproveita (não abre um segundo Whisper).
+            with self._lock:
+                self._whisper_cancel = threading.Event()
+            threading.Thread(
+                target=self._run_lote_job, args=(kind, channel, cmd, script_args), name=f"job-{kind}", daemon=True
+            ).start()
+            return True, f"Tarefa '{kind}' iniciada."
         t = threading.Thread(
             target=self._run_worker,
             args=(kind, channel, cmd),
@@ -461,6 +511,76 @@ class JobManager:
         )
         t.start()
         return True, f"Tarefa '{kind}' iniciada."
+
+    def _run_lote_job(self, kind: str, channel: str, cmd: list[str], script_args: list[str]) -> None:
+        ch_tag = channel if channel and channel != "todos" else ""
+        cancel_ev = self._whisper_cancel
+        try:
+            faltando = _lote_videos_sem_transcricao(script_args)
+            if faltando:
+                append_log(kind.upper(), f"Transcrevendo {len(faltando)} gravação(ões) antes de montar a timeline...", channel=ch_tag)
+                WHISPER.transcribe(
+                    faltando,
+                    log_tag=kind.upper(),
+                    channel=ch_tag,
+                    cancel_ev=cancel_ev,
+                    on_line=lambda line: self._set_last_message(line),
+                )
+        except Exception as exc:
+            append_log(kind.upper(), f"Aviso ao transcrever antes da timeline: {exc}", channel=ch_tag)
+        with self._lock:
+            self._whisper_cancel = None
+        if cancel_ev is not None and cancel_ev.is_set():
+            with self._lock:
+                self._state["running"] = False
+                self._state["last_exit_code"] = 1
+                self._state["last_error"] = "Cancelado pelo usuário."
+            append_log(kind.upper(), "Finalizado (código 1) - Cancelado pelo usuário.", channel=ch_tag)
+            return
+        self._run_worker(kind, channel, cmd)
+
+    def _set_last_message(self, line: str) -> None:
+        with self._lock:
+            self._state["last_message"] = line
+
+    def _run_whisper_job(self, kind: str, channel: str, videos: list[Path]) -> None:
+        ch_tag = channel if channel and channel != "todos" else ""
+        cancel_ev = self._whisper_cancel
+        error_msg = ""
+        exit_code = 0
+
+        def _on_line(line: str) -> None:
+            with self._lock:
+                self._state["last_message"] = line
+
+        try:
+            if not videos:
+                append_log(kind.upper(), "Nenhum vídeo para transcrever.", channel=ch_tag)
+            else:
+                append_log(kind.upper(), f"Transcrevendo {len(videos)} gravação(ões) com o Whisper...", channel=ch_tag)
+                if len(videos) == 1 and ch_tag and _channel_cuts_automatic(ch_tag):
+                    # o corte automático vem logo depois: adianta as cenas enquanto o Whisper roda
+                    _prefetch_scenes_during_whisper(videos[0], cancel_ev)
+                ok = WHISPER.transcribe(videos, log_tag=kind.upper(), channel=ch_tag, cancel_ev=cancel_ev, on_line=_on_line)
+                if not ok:
+                    exit_code = 1
+                    error_msg = "Cancelado pelo usuário." if (cancel_ev and cancel_ev.is_set()) else "A transcrição falhou."
+        except Exception as exc:
+            exit_code = 1
+            error_msg = str(exc)
+        finally:
+            with self._lock:
+                self._whisper_cancel = None
+                self._state["running"] = False
+                self._state["last_exit_code"] = exit_code
+                self._state["last_error"] = error_msg
+                if not error_msg:
+                    self._state["last_message"] = "Concluído."
+            append_log(
+                kind.upper(),
+                f"Finalizado (código {exit_code})" + (f" - {error_msg}" if error_msg else ""),
+                channel=ch_tag,
+            )
 
     def _run_worker(self, kind: str, channel: str, cmd: list[str]) -> None:
         ch_tag = channel if channel and channel != "todos" else ""
@@ -517,14 +637,229 @@ class JobManager:
             )
 
 
+class WhisperWorker:
+    """Whisper residente: um processo `preparar_lote --servidor-whisper` que mantém o modelo
+    carregado entre um bloco e outro (antes cada bloco abria um processo e recarregava tudo,
+    ~20 s a mais por transcrição). É encerrado depois de um tempo sem uso, liberando RAM/VRAM.
+    """
+
+    def __init__(self) -> None:
+        self._job_lock = threading.Lock()  # um pedido por vez
+        self._proc: subprocess.Popen[str] | None = None
+        self._last_use = 0.0
+        self._busy = False
+        self._idle_thread: threading.Thread | None = None
+
+    def is_loaded(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def _ensure_proc(self) -> subprocess.Popen[str]:
+        if self.is_loaded():
+            assert self._proc is not None
+            return self._proc
+        env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        self._proc = subprocess.Popen(
+            build_script_command("preparar_lote.py", "--servidor-whisper"),
+            cwd=str(DATA_ROOT),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            creationflags=SUBPROCESS_FLAGS,
+        )
+        if self._idle_thread is None or not self._idle_thread.is_alive():
+            self._idle_thread = threading.Thread(target=self._idle_loop, name="whisper-idle-unload", daemon=True)
+            self._idle_thread.start()
+        return self._proc
+
+    def transcribe(
+        self,
+        videos: list[Path],
+        *,
+        log_tag: str = "WHISPER",
+        channel: str = "",
+        cancel_ev: threading.Event | None = None,
+        on_line: Callable[[str], None] | None = None,
+    ) -> bool:
+        """Transcreve os vídeos (bloqueia até terminar). False se falhou ou foi cancelado."""
+        with self._job_lock:
+            self._busy = True
+            self._last_use = time.time()
+            done = threading.Event()
+            try:
+                proc = self._ensure_proc()
+                if cancel_ev is not None:
+                    def _watch() -> None:
+                        while not done.is_set():
+                            if cancel_ev.wait(0.5):
+                                self.stop()  # o Whisper pode passar minutos sem imprimir nada
+                                return
+                    threading.Thread(target=_watch, daemon=True, name="whisper-cancel-watch").start()
+                padroes = load_channels_config().get("padroes", {})
+                req = {
+                    "videos": [str(v) for v in videos],
+                    "modelo": str(padroes.get("whisper_model") or "auto"),
+                    "idioma": None,
+                }
+                assert proc.stdin is not None and proc.stdout is not None
+                proc.stdin.write(json.dumps(req) + "\n")
+                proc.stdin.flush()
+                for raw in proc.stdout:
+                    line = raw.rstrip("\r\n")
+                    if line.startswith("__WHISPER_FIM__"):
+                        try:
+                            return bool(json.loads(line.split(" ", 1)[1]).get("ok"))
+                        except Exception:
+                            return True
+                    if line.strip():
+                        append_log(log_tag, line.strip(), channel=channel)
+                        if on_line:
+                            on_line(line.strip())
+                # stdout fechou sem o marcador: processo morreu ou foi cancelado
+                self._proc = None
+                return False
+            except Exception as exc:
+                append_log(log_tag, f"Aviso no Whisper: {exc}", channel=channel)
+                self.stop()
+                return False
+            finally:
+                done.set()
+                self._busy = False
+                self._last_use = time.time()
+
+    def stop(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=SUBPROCESS_FLAGS)
+            else:
+                proc.kill()
+        except Exception:
+            pass
+
+    def _idle_loop(self) -> None:
+        while True:
+            time.sleep(20)
+            if not self.is_loaded():
+                return
+            minutes = _idle_unload_minutes()
+            if minutes <= 0 or self._busy:
+                continue
+            if _keep_models_loaded()["whisper"]:
+                self._last_use = time.time()  # a contagem recomeça quando a gravação parar
+                continue
+            if time.time() - self._last_use >= minutes * 60:
+                self.stop()
+                append_log("WHISPER", f"Whisper descarregado após {minutes} min sem uso (memória liberada). Ele carrega de novo na próxima transcrição.")
+                return
+
+
+def _resolve_pre_transcribe_targets(args: list[str]) -> list[Path]:
+    """Vídeos de uma linha `preparar_lote ... --pre-transcrever [arquivos]` (sem arquivos = fila do canal)."""
+    idx = args.index("--pre-transcrever")
+    files = [Path(a) for a in args[idx + 1:] if not a.startswith("--")]
+    if files:
+        return files
+    canal = args[args.index("--canal") + 1] if "--canal" in args else ""
+    canais = [sanitize_channel_name(canal)] if canal else list_channel_names()
+    out: list[Path] = []
+    for ch in canais:
+        fila = ensure_channel_structure(ch)["02_para_processar"]
+        if fila.exists():
+            out += [v for v in sorted(fila.iterdir()) if v.is_file() and v.suffix.lower() in VIDEO_EXTENSIONS]
+    return out
+
+
+def _lote_videos_sem_transcricao(args: list[str]) -> list[Path]:
+    """Vídeos que um `preparar_lote` (Timeline IA) vai pegar e que ainda não têm transcrição."""
+    if "--canal" in args:
+        canais = [sanitize_channel_name(args[args.index("--canal") + 1])]
+    else:
+        canais = list_channel_names()
+    alvo: set[str] | None = None
+    if "--arquivos" in args:
+        alvo = set()
+        for a in args[args.index("--arquivos") + 1:]:
+            if a.startswith("--"):
+                break
+            alvo.add(Path(a).name)
+    agora = time.time()
+    out: list[Path] = []
+    for ch in canais:
+        paths = ensure_channel_structure(ch)
+        fila = paths["02_para_processar"]
+        if not fila.exists():
+            continue
+        for v in sorted(fila.iterdir()):
+            if not v.is_file() or v.suffix.lower() not in VIDEO_EXTENSIONS:
+                continue
+            if alvo is not None and v.name not in alvo:
+                continue
+            try:
+                if agora - v.stat().st_mtime < 3.0:  # ainda gravando
+                    continue
+            except OSError:
+                continue
+            pre_json, pre_srt = pre_transcription_paths(paths["root"], v.stem)
+            if not pre_json.exists() and not pre_srt.exists():
+                out.append(v)
+    return out
+
+
+def _idle_unload_minutes() -> int:
+    try:
+        return max(0, int(load_channels_config().get("padroes", {}).get("ia_descarregar_minutos", 10)))
+    except Exception:
+        return 10
+
+
+def _keep_models_loaded() -> dict[str, bool]:
+    """Mantém Whisper/IA carregados enquanto algum canal está gravando e vai precisar deles.
+
+    Com blocos de 10 min e descarregamento após 10 min, o modelo sairia da memória bem
+    na hora em que o próximo bloco fecha. Por isso a contagem de ociosidade só vale
+    quando nenhum canal gravando usa aquilo de forma automática.
+    """
+    need = {"whisper": False, "ai": False}
+    try:
+        cfg = load_channels_config()
+        padroes = cfg.get("padroes", {})
+        for c in cfg.get("canais", []):
+            if not isinstance(c, dict):
+                continue
+            name = sanitize_channel_name(str(c.get("nome") or ""))
+            if not name or not RECORDER_MGR.is_recording(name)[0]:
+                continue
+            g = lambda k, d="manual": str(c.get(k) or padroes.get(k) or d).lower()  # noqa: E731
+            auto_cut = g("modo_corte", g("modo_analise")) == "automatico"
+            auto_tl = g("modo_lote") == "automatico"
+            if g("modo_transcricao") != "desativado" and (g("modo_transcricao") == "automatico" or auto_cut or auto_tl):
+                need["whisper"] = True
+            if g("ai_backend", "desabilitado") == "llamacpp" and (auto_cut or auto_tl):
+                need["ai"] = True
+    except Exception:
+        pass
+    return need
+
+
 RECORDER_MGR = RecorderManager()
 JOB_MGR = JobManager()
+WHISPER = WhisperWorker()
 SERVER_REF: dict[str, Any] = {"server": None}
 ANALYZE_CANCEL_EVENTS: dict[str, threading.Event] = {}
 # Blocos sendo transcritos fora do JOB_MGR (auto-clip / Gerar cortes): o watcher de
 # transcrição automática não dispara outro Whisper enquanto houver algum aqui.
 _TRANSCRIBING: set[str] = set()
 _TRANSCRIBING_LOCK = threading.Lock()
+_CLIP_THUMB_SEM = threading.BoundedSemaphore(3)
 
 
 def _is_transcribing_sync() -> bool:
@@ -700,76 +1035,54 @@ def _write_clip_srt(
         return False
 
 
+def _channel_cuts_automatic(channel: str) -> bool:
+    try:
+        padroes = load_channels_config().get("padroes", {})
+        entry, _ = _find_channel_entry(channel)
+        e = entry or {}
+        modo = (
+            e.get("modo_corte")
+            or ("automatico" if e.get("modo_analise") == "automatico" else None)
+            or padroes.get("modo_corte")
+            or ("automatico" if padroes.get("modo_analise") == "automatico" else "manual")
+        )
+        return str(modo).lower() == "automatico"
+    except Exception:
+        return False
+
+
+def _prefetch_scenes_during_whisper(video: Path, cancel_ev: threading.Event | None = None) -> None:
+    """Com o Whisper na GPU, começa a detecção de cenas (CPU) enquanto ele transcreve; a análise
+    depois só lê o resultado. Com o Whisper na CPU os dois disputariam o processador, então as
+    cenas esperam e rodam junto com a análise."""
+    try:
+        from hardware_profile import resolve_whisper_settings
+
+        if resolve_whisper_settings(load_channels_config().get("padroes", {}))[1] != "cuda":
+            return
+        from plugins.scene_detector import prefetch_scene_times
+
+        prefetch_scene_times(video, cancel_ev)
+    except Exception:
+        pass
+
+
 def _run_pre_transcribe_sync(
     channel: str,
     mkv_path: Path,
     cancel_ev: threading.Event | None = None,
 ) -> bool:
-    """Runs Whisper pre-transcription synchronously for one block, forwarding logs."""
-    cmd = build_script_command(
-        "preparar_lote.py",
-        "--canal",
-        channel,
-        "--pre-transcrever",
-        str(mkv_path),
-    )
+    """Transcreve um bloco usando o Whisper residente (modelo fica carregado entre blocos)."""
+    _prefetch_scenes_during_whisper(mkv_path, cancel_ev)
     append_log("WHISPER", f"Transcrevendo áudio com Whisper: {mkv_path.name}...", channel=channel)
     key = str(mkv_path)
     with _TRANSCRIBING_LOCK:
         _TRANSCRIBING.add(key)
     try:
-        return _run_pre_transcribe_proc(channel, cmd, cancel_ev)
+        return WHISPER.transcribe([mkv_path], log_tag="WHISPER", channel=channel, cancel_ev=cancel_ev)
     finally:
         with _TRANSCRIBING_LOCK:
             _TRANSCRIBING.discard(key)
-
-
-def _run_pre_transcribe_proc(
-    channel: str,
-    cmd: list[str],
-    cancel_ev: threading.Event | None,
-) -> bool:
-    try:
-        env = os.environ.copy()
-        env["PYTHONUTF8"] = "1"
-        env["PYTHONIOENCODING"] = "utf-8"
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
-            creationflags=SUBPROCESS_FLAGS,
-        )
-        assert proc.stdout is not None
-        if cancel_ev is not None:
-            # O Whisper pode passar minutos sem imprimir nada: encerra o processo
-            # assim que o cancelamento chegar, sem esperar a próxima linha.
-            def _watch_cancel() -> None:
-                while proc.poll() is None:
-                    if cancel_ev.wait(0.5):
-                        try:
-                            proc.kill()
-                        except Exception:
-                            pass
-                        return
-
-            threading.Thread(target=_watch_cancel, daemon=True, name="whisper-cancel-watch").start()
-        for raw_line in proc.stdout:
-            if cancel_ev is not None and cancel_ev.is_set():
-                break
-            line = raw_line.rstrip()
-            if line:
-                append_log("WHISPER", line, channel=channel)
-        rc = proc.wait()
-        if cancel_ev is not None and cancel_ev.is_set():
-            return False
-        return rc == 0
-    except Exception as exc:
-        append_log("WHISPER", f"Aviso na transcrição Whisper: {exc}", channel=channel)
-        return False
 
 
 def _momento_priority(m: dict[str, Any]) -> float:
@@ -1365,6 +1678,9 @@ def _count_lote_clips(lote_dir: Path, dir_cortes: Path) -> int:
 
 
 _DURATION_CACHE: dict[str, tuple[float, float | None]] = {}
+_DURATION_PENDING: set[str] = set()
+_DURATION_LOCK = threading.Lock()
+_DURATION_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="ffprobe")
 
 
 def _video_duration_cached(p: Path) -> float | None:
@@ -1379,6 +1695,17 @@ def _video_duration_cached(p: Path) -> float | None:
         return hit[1]
     if time.time() - st.st_mtime < 5.0:
         return None  # ainda sendo escrito/movido
+    # O ffprobe roda em segundo plano: o /api/state não espera (na abertura do app
+    # eram ~4 s para medir todas as gravações em fila). A duração aparece no próximo polling.
+    with _DURATION_LOCK:
+        if key in _DURATION_PENDING:
+            return None
+        _DURATION_PENDING.add(key)
+    _DURATION_POOL.submit(_probe_duration_bg, p, key, st.st_mtime)
+    return None
+
+
+def _probe_duration_bg(p: Path, key: str, mtime: float) -> None:
     dur: float | None = None
     try:
         from premiere_xml import probe_video
@@ -1386,8 +1713,23 @@ def _video_duration_cached(p: Path) -> float | None:
         dur = round(float(probe_video(p)["duration"]), 1)
     except Exception:
         dur = None
-    _DURATION_CACHE[key] = (st.st_mtime, dur)
-    return dur
+    finally:
+        _DURATION_CACHE[key] = (mtime, dur)
+        with _DURATION_LOCK:
+            _DURATION_PENDING.discard(key)
+
+
+def _video_duration_blocking(p: Path) -> float | None:
+    """Versão que espera o ffprobe (para quem precisa do valor na hora)."""
+    dur = _video_duration_cached(p)
+    if dur is not None:
+        return dur
+    try:
+        from premiere_xml import probe_video
+
+        return round(float(probe_video(p)["duration"]), 1)
+    except Exception:
+        return None
 
 
 def _videos_of(folder: Path) -> list[Path]:
@@ -1405,6 +1747,31 @@ def _count_block_clips(channel: str, stem: str) -> int:
     return total
 
 
+def _channel_clip_index(channel: str) -> dict[str, tuple[int, bool]]:
+    """{nome da pasta de cortes: (clipes MP4 16:9, tem analise.json)} de todas as raízes de cortes."""
+    index: dict[str, tuple[int, bool]] = {}
+    for root in channel_clips_roots(channel):
+        try:
+            dirs = [d for d in os.scandir(root) if d.is_dir()]
+        except OSError:
+            continue
+        for d in dirs:
+            n = 0
+            has_an = False
+            try:
+                for f in os.scandir(d.path):
+                    low = f.name.lower()
+                    if low.endswith(".mp4") and "_9x16" not in low:
+                        n += 1
+                    elif f.name == BLOCK_ANALYSIS_FILENAME:
+                        has_an = True
+            except OSError:
+                continue
+            prev = index.get(d.name, (0, False))
+            index[d.name] = (prev[0] + n, prev[1] or has_an)
+    return index
+
+
 def _scan_channel_recordings(channel: str, channel_dir: Path) -> list[dict[str, Any]]:
     """Gravações ainda sem timeline (02_para_processar) com o status de cada uma."""
     dir_fila = channel_subdir(channel_dir, "02_para_processar")
@@ -1418,21 +1785,30 @@ def _scan_channel_recordings(channel: str, channel_dir: Path) -> list[dict[str, 
     except Exception:
         pass
     pending = set(_TIMELINE_CHAIN.get(channel) or [])
+    # Uma leitura das pastas de cortes por canal (antes: vários glob/stat por gravação a cada 2 s).
+    clip_index = _channel_clip_index(channel)
+    legacy_markers = channel_dir / "marcadores_automaticos"  # análises do layout antigo
+    try:
+        transcribed = {p.stem for p in pre_dir.iterdir() if p.suffix.lower() == ".json"}
+    except OSError:
+        transcribed = set()
     out: list[dict[str, Any]] = []
     for p in _videos_of(dir_fila):
         try:
             st = p.stat()
         except OSError:
             continue
+        n_clips = sum(clip_index.get(n, (0, False))[0] for n in (p.stem, f"cortes_{p.stem}", f"auto_{p.stem}"))
+        has_analysis = clip_index.get(p.stem, (0, False))[1] or (legacy_markers / f"{p.stem}.json").is_file()
         out.append(
             {
                 "name": p.name,
                 "stem": p.stem,
                 "size_mb": round(st.st_size / (1024 * 1024), 1),
                 "duration": _video_duration_cached(p),
-                "transcribed": (pre_dir / f"{p.stem}.json").exists(),
-                "clips_count": _count_block_clips(channel, p.stem),
-                "has_analysis": find_block_analysis(channel, p.stem) is not None,
+                "transcribed": p.stem in transcribed,
+                "clips_count": n_clips,
+                "has_analysis": has_analysis,
                 "markers": markers_by_file.get(p.name, 0),
                 "timeline_pending": p.name in pending,
             }
@@ -1533,7 +1909,7 @@ def _get_local_ip() -> str:
         return "127.0.0.1"
 
 
-def build_state_payload() -> dict[str, Any]:
+def build_state_payload(logs_after: int = 0, logs_epoch: int = -1) -> dict[str, Any]:
     cfg = load_channels_config()
     padroes = cfg.get("padroes", {})
     config_entries: dict[str, dict[str, Any]] = {}
@@ -1683,6 +2059,7 @@ def build_state_payload() -> dict[str, Any]:
             "max_clips_por_bloco": int(padroes.get("max_clips_por_bloco", 5)),
             "duracao_corte_segundos": int(padroes.get("duracao_corte_segundos", 30)),
             "deletar_bloco_apos_clip": bool(padroes.get("deletar_bloco_apos_clip", DEFAULT_DELETE_BLOCK_AFTER_CLIP)),
+            "ia_descarregar_minutos": int(padroes.get("ia_descarregar_minutos", 10)),
             "diretorio_canais": padroes.get("diretorio_canais", ""),
             "output_dir": padroes.get("output_dir", ""),
             "duracao_bloco_minutos": int(padroes.get("duracao_bloco_minutos", DEFAULT_SEGMENT_MINUTES)),
@@ -1699,7 +2076,7 @@ def build_state_payload() -> dict[str, Any]:
             ch: {"cancelling": bool(TIMELINE_CANCEL_EVENTS.get(ch) and TIMELINE_CANCEL_EVENTS[ch].is_set())}
             for ch in {*(_TIMELINE_CHAIN.keys()), *(k.split("/", 1)[0] for k in list(_ACTIVE_LOTE_ANALYSES))}
         },
-        "logs": get_logs_payload([c["nome"] for c in canais_out], 150),
+        "logs": get_logs_payload([c["nome"] for c in canais_out], 150, logs_after, logs_epoch),
         "server_info": {
             "port": PORT,
             "url_local": f"http://127.0.0.1:{PORT}",
@@ -1813,7 +2190,13 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/state":
-                self._send_json(HTTPStatus.OK, build_state_payload())
+                q = urllib.parse.parse_qs(parsed.query)
+                try:
+                    after = int((q.get("logs_after") or ["0"])[0])
+                    epoch = int((q.get("logs_epoch") or ["-1"])[0])
+                except ValueError:
+                    after, epoch = 0, -1
+                self._send_json(HTTPStatus.OK, build_state_payload(after, epoch))
                 return
 
             if path == "/api/channel/avatar":
@@ -1968,6 +2351,9 @@ class StreamAppHandler(BaseHTTPRequestHandler):
 
             if path == "/api/recordings/thumb":
                 self._handle_recording_thumb(urllib.parse.parse_qs(parsed.query))
+                return
+            if path == "/api/clips/thumb":
+                self._handle_clip_thumb(urllib.parse.parse_qs(parsed.query))
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint não encontrado."})
@@ -2305,11 +2691,16 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             padroes["duracao_corte_segundos"] = dur_c
             append_log("APP", f"Duração padrão do corte: {dur_c}s")
 
+        if body.get("ia_descarregar_minutos") is not None:
+            mins = max(0, min(240, int(body["ia_descarregar_minutos"])))
+            padroes["ia_descarregar_minutos"] = mins
+            append_log("APP", "Descarregar Whisper e IA sem uso: " + (f"após {mins} min" if mins else "nunca"))
+
         if body.get("deletar_bloco_apos_clip") is not None:
             target_dict["deletar_bloco_apos_clip"] = bool(body["deletar_bloco_apos_clip"])
             append_log(
                 "APP",
-                f"{log_prefix}Limpar fila pós-clip: {'Ativado' if target_dict['deletar_bloco_apos_clip'] else 'Desativado'}",
+                f"{log_prefix}Excluir gravação após os clipes: {'Ativado' if target_dict['deletar_bloco_apos_clip'] else 'Desativado'}",
                 channel=channel_safe or None,
             )
 
@@ -3520,6 +3911,8 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                         "headline": meta_info.get("headline") or [],
                         "media_url": "/api/media?path=" + urllib.parse.quote(str(resolved), safe=""),
                         "vtt_url": "/api/clips/vtt?path=" + urllib.parse.quote(str(resolved), safe=""),
+                        # v=mtime: o navegador guarda a miniatura em cache até o clipe mudar
+                        "thumb_url": "/api/clips/thumb?path=" + urllib.parse.quote(str(resolved), safe="") + f"&v={int(st.st_mtime)}",
                     }
                 )
 
@@ -3647,7 +4040,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
         if not out_jpg.exists():
             from config import get_ffmpeg_bin
 
-            dur = _video_duration_cached(video) or 0.0
+            dur = _video_duration_blocking(video) or 0.0
             sec = max(1.0, dur * 0.3) if dur > 3 else 0.5
             try:
                 subprocess.run(
@@ -3665,6 +4058,59 @@ class StreamAppHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "image/jpeg")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "max-age=86400")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle_clip_thumb(self, qs: dict[str, list[str]]) -> None:
+        """Miniatura JPG (240px) de um clipe para a Biblioteca de cortes, com cache em disco.
+
+        Substitui um <video preload=metadata> por item (80 vídeos abrindo ao mesmo tempo).
+        """
+        raw_path = (qs.get("path") or [""])[0].strip()
+        try:
+            clip = _validate_safe_project_path(raw_path) if raw_path else None
+        except PermissionError:
+            clip = None
+        if clip is None or not clip.is_file() or clip.suffix.lower() != ".mp4":
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        root = channel_root_of(clip)
+        cache_dir = (channel_subdir(root, "cache") if root else clip.parent / "_cache_frames") / "clip_thumbs"
+        st = clip.stat()
+        key = f"{clip.parent.name}__{clip.stem}_{int(st.st_mtime)}"
+        out_jpg = cache_dir / f"{key[:180]}.jpg"
+        if not out_jpg.exists():
+            from config import get_ffmpeg_bin
+
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            with _CLIP_THUMB_SEM:  # no máximo 3 FFmpeg de miniatura ao mesmo tempo
+                if not out_jpg.exists():
+                    tmp = out_jpg.with_suffix(".tmp.jpg")
+                    try:
+                        subprocess.run(
+                            [get_ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y", "-ss", "2", "-i", str(clip),
+                             "-frames:v", "1", "-vf", "scale=240:-2", "-q:v", "5", str(tmp)],
+                            check=False, capture_output=True, timeout=20, creationflags=SUBPROCESS_FLAGS,
+                        )
+                        if not tmp.exists() or tmp.stat().st_size == 0:
+                            # clipe com menos de 2 s
+                            subprocess.run(
+                                [get_ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(clip),
+                                 "-frames:v", "1", "-vf", "scale=240:-2", "-q:v", "5", str(tmp)],
+                                check=False, capture_output=True, timeout=20, creationflags=SUBPROCESS_FLAGS,
+                            )
+                        if tmp.exists() and tmp.stat().st_size > 0:
+                            os.replace(str(tmp), str(out_jpg))
+                    except Exception:
+                        pass
+        if not out_jpg.exists():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        data = out_jpg.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "max-age=604800, immutable")
         self.end_headers()
         self.wfile.write(data)
 
@@ -3876,6 +4322,7 @@ def _perform_full_shutdown(*, delay: float = 0.0, close_ui_windows: bool = False
             close_existing_app_windows(APP_NAME)
         AUTO_CLIP.stop()
         AUTO_TRANSCRIBE.stop()
+        WHISPER.stop()
         RECORDER_MGR.stop_all(wait_timeout=6.0)
         try:
             from llama_manager import stop_llama_server
@@ -4169,6 +4616,13 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(signal, "SIGBREAK"):
         signal.signal(signal.SIGBREAK, _sig_handler)
 
+    try:
+        from llama_manager import set_keep_alive_check, set_unload_callback
+
+        set_unload_callback(lambda msg: append_log("LLAMA", msg))
+        set_keep_alive_check(lambda: _keep_models_loaded()["ai"])
+    except Exception:
+        pass
     append_log("APP", f"{APP_NAME} v{APP_VERSION} iniciado em http://{args.host}:{args.port}/")
     print(f"{APP_NAME} v{APP_VERSION} rodando em http://{args.host}:{args.port}/", flush=True)
 
@@ -4179,6 +4633,7 @@ def main(argv: list[str] | None = None) -> int:
         tray.stop()
         AUTO_CLIP.stop()
         AUTO_TRANSCRIBE.stop()
+        WHISPER.stop()
         RECORDER_MGR.stop_all(6.0)
         server.server_close()
         if _mutex_handle:

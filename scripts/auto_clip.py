@@ -49,40 +49,95 @@ from config import (
 # PONTUAÇÃO DE ÁUDIO
 # ==============================================================================
 
-def score_audio(video_path: Path) -> float:
-    """Retorna score de 0-100 baseado no pico de volume integrado do bloco.
-
-    Usa ffmpeg -af loudnorm para obter o integrated loudness (LUFS).
-    Quanto mais alto (menos negativo), mais animado o áudio.
-    Referência: live calma ≈ -24 LUFS, momento épico ≈ -12 LUFS.
-    """
+def _run_audio_pass(video_path: Path, filters: str, timeout: int) -> str:
+    """Roda o ffmpeg só no áudio (-vn: sem decodificar o vídeo, que era ~90% do custo)
+    e devolve o stderr, onde loudnorm/ametadata imprimem os resultados."""
     cmd = [
         get_ffmpeg_bin(),
         "-hide_banner",
+        "-nostats",
+        "-vn", "-sn", "-dn",
         "-i", str(video_path),
-        "-af", "loudnorm=print_format=json",
+        "-map", "0:a:0?",
+        "-af", filters,
         "-f", "null",
         "-",
     ]
+    result = run_cancellable(
+        cmd,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=SUBPROCESS_FLAGS,
+    )
+    return result.stderr or ""
+
+
+def _loudness_filter() -> str:
+    # ebur128 mede o mesmo integrated loudness do loudnorm, ~3x mais rápido (não reamostra a 192 kHz)
+    return "ebur128"
+
+
+def _peaks_filter(segment_seconds: int) -> str:
+    return f"astats=metadata=1:reset={segment_seconds},ametadata=print:key=lavfi.astats.Overall.RMS_level"
+
+
+def _parse_loudness(stderr: str) -> float:
+    """Integrated loudness (LUFS) -> 0-100. Live calma ≈ -24 LUFS, momento épico ≈ -12 LUFS."""
     try:
-        result = run_cancellable(
-            cmd,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
-            creationflags=SUBPROCESS_FLAGS,
-        )
-        # loudnorm prints JSON to stderr
-        stderr = result.stderr
-        json_match = re.search(r"\{[^{}]+\}", stderr, re.DOTALL)
-        if not json_match:
+        # Resumo final do ebur128 ("I: -17.6 LUFS"); a última ocorrência é o valor do bloco inteiro
+        found = re.findall(r"\bI:\s+(-?[\d.]+)\s+LUFS", stderr)
+        if not found:
             return 30.0
-        data = json.loads(json_match.group())
-        lufs = float(data.get("input_i", "-24"))
+        lufs = float(found[-1])
+        if lufs < -70.0:  # silêncio total
+            lufs = -70.0
         # Map: -30 LUFS → 0 pts, -6 LUFS → 100 pts (linear clamp)
-        score = max(0.0, min(100.0, (lufs + 30) / 24 * 100))
-        return round(score, 1)
+        return round(max(0.0, min(100.0, (lufs + 30) / 24 * 100)), 1)
+    except Exception:
+        return 30.0
+
+
+def _parse_peaks(stderr: str, min_score: float) -> list[dict[str, Any]]:
+    peaks: list[dict[str, Any]] = []
+    current_ts: float | None = None
+    for line in stderr.splitlines():
+        m_ts = re.search(r"pts_time:([\d.]+)", line)
+        if m_ts:
+            current_ts = float(m_ts.group(1))
+        m_rms = re.search(r"RMS_level=([-\w.]+)", line)
+        if m_rms and current_ts is not None:
+            try:
+                rms = float(m_rms.group(1))
+            except ValueError:
+                rms = -60.0
+            if rms != rms or rms < -60.0:
+                rms = -60.0
+            # Mapeia -50 dB -> 0, -6 dB -> 100
+            score = max(0.0, min(100.0, (rms + 50) / 44 * 100))
+            if score >= min_score:
+                peaks.append({"segundo": round(current_ts, 2), "score": round(score, 1)})
+    return peaks
+
+
+def analyze_audio(
+    video_path: Path,
+    segment_seconds: int = 10,
+    min_score: float = 0.0,
+) -> tuple[float, list[dict[str, Any]]]:
+    """Volume geral (score 0-100) e níveis RMS ao longo do bloco numa única leitura do áudio."""
+    try:
+        stderr = _run_audio_pass(video_path, f"{_peaks_filter(segment_seconds)},{_loudness_filter()}", timeout=300)
+    except Exception:
+        return 30.0, []
+    return _parse_loudness(stderr), _parse_peaks(stderr, min_score)
+
+
+def score_audio(video_path: Path) -> float:
+    """Retorna score de 0-100 baseado no volume integrado do bloco (ffmpeg loudnorm)."""
+    try:
+        return _parse_loudness(_run_audio_pass(video_path, _loudness_filter(), timeout=120))
     except Exception:
         return 30.0
 
@@ -92,43 +147,9 @@ def score_audio_peaks(
     segment_seconds: int = 10,
     min_score: float = 50.0,
 ) -> list[dict[str, Any]]:
-    """Detecta níveis de volume RMS por segmento de N segundos dentro do bloco."""
-    cmd = [
-        get_ffmpeg_bin(),
-        "-hide_banner",
-        "-i", str(video_path),
-        "-af", f"astats=metadata=1:reset={segment_seconds},ametadata=print:key=lavfi.astats.Overall.RMS_level",
-        "-f", "null",
-        "-",
-    ]
+    """Detecta níveis de volume RMS ao longo do bloco."""
     try:
-        result = run_cancellable(
-            cmd,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=300,
-            creationflags=SUBPROCESS_FLAGS,
-        )
-        peaks: list[dict[str, Any]] = []
-        current_ts: float | None = None
-        for line in result.stderr.splitlines():
-            m_ts = re.search(r"pts_time:([\d.]+)", line)
-            if m_ts:
-                current_ts = float(m_ts.group(1))
-            m_rms = re.search(r"RMS_level=([-\w.]+)", line)
-            if m_rms and current_ts is not None:
-                try:
-                    rms = float(m_rms.group(1))
-                except ValueError:
-                    rms = -60.0
-                if rms != rms or rms < -60.0:
-                    rms = -60.0
-                # Mapeia -50 dB -> 0, -6 dB -> 100
-                score = max(0.0, min(100.0, (rms + 50) / 44 * 100))
-                if score >= min_score:
-                    peaks.append({"segundo": round(current_ts, 2), "score": round(score, 1)})
-        return peaks
+        return _parse_peaks(_run_audio_pass(video_path, _peaks_filter(segment_seconds), timeout=300), min_score)
     except Exception:
         return []
 
@@ -596,9 +617,18 @@ def analyze_block(
     ai_backend = str(config.get("ai_backend", "desabilitado")).lower()
     min_score = float(config.get("auto_clip_min_score", 65))
 
+    # Detecção de cenas (~40 s, só vídeo) roda em paralelo com áudio + IA; o plugin pega o
+    # resultado mais adiante (ou já encontra pronto, se começou junto com o Whisper).
+    try:
+        from config import _CANCEL_LOCAL
+        from plugins.scene_detector import prefetch_scene_times
+
+        prefetch_scene_times(video_path, getattr(_CANCEL_LOCAL, "event", None))
+    except Exception:
+        pass
+
     # --- Audio ---
-    audio_score = score_audio(video_path)
-    audio_timeline = score_audio_peaks(video_path, min_score=0.0)
+    audio_score, audio_timeline = analyze_audio(video_path, min_score=0.0)
     audio_peaks = [p for p in audio_timeline if p["score"] >= 50.0]
 
     # --- Transcript ---
@@ -668,20 +698,22 @@ def analyze_block(
 
         if ai_backend == "llamacpp":
             try:
-                from llama_manager import ensure_llama_server_running
+                from llama_manager import ensure_llama_server_running, llama_busy
 
-                llama_api_url = ensure_llama_server_running()
-                result = score_ai_api(
-                    canal=canal,
-                    transcript_text=transcript_formatted,
-                    api_url=llama_api_url,
-                    api_key="llamacpp",
-                    modelo="local-gguf",
-                    context=context,
-                    jogo=jogo,
-                    chat_summary=chat_summary,
-                    timeout=180,
-                )
+                # llama_busy: a IA não é descarregada por ociosidade no meio da resposta
+                with llama_busy():
+                    llama_api_url = ensure_llama_server_running()
+                    result = score_ai_api(
+                        canal=canal,
+                        transcript_text=transcript_formatted,
+                        api_url=llama_api_url,
+                        api_key="llamacpp",
+                        modelo="local-gguf",
+                        context=context,
+                        jogo=jogo,
+                        chat_summary=chat_summary,
+                        timeout=180,
+                    )
             except Exception as exc:
                 result = {"score": None, "momentos": [], "error": str(exc), "success": False}
         elif ai_backend == "api":

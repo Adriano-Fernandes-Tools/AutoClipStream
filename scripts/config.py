@@ -7,6 +7,7 @@ configurações de detecção automática de momentos interessantes (modo autom�
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -432,14 +433,16 @@ def sanitize_channel_name(name: str) -> str:
     return cleaned or "canal"
 
 
+# Última vez que as pastas de cada canal foram conferidas/criadas (ensure_channel_structure
+# é chamado dezenas de vezes por /api/state; recriar 11 pastas a cada chamada pesava).
+_STRUCTURE_CHECKED: dict[str, float] = {}
+_STRUCTURE_TTL = 15.0
+
+
 def ensure_channel_structure(channel_name: str) -> dict[str, Path]:
     """Garante todas as subpastas e arquivos iniciais do canal em canais/<canal>/."""
     safe_name = sanitize_channel_name(channel_name)
     channel_root = get_canais_dir() / safe_name
-    channel_root.mkdir(parents=True, exist_ok=True)
-    # Reorganiza pastas no layout antigo (01_gravando, 02_para_processar...) antes de criar as novas.
-    migrate_channel_layout(channel_root)
-
     sistema = channel_root / SISTEMA_DIRNAME
     paths: dict[str, Path] = {
         "name": Path(safe_name),
@@ -450,12 +453,22 @@ def ensure_channel_structure(channel_name: str) -> dict[str, Path]:
         "registro_gravacoes": sistema / "registro_gravacoes.jsonl",
         "marcadores_manuais": sistema / "marcadores_manuais.json",
     }
+    key_root = str(channel_root)
+    if time.time() - _STRUCTURE_CHECKED.get(key_root, 0.0) < _STRUCTURE_TTL and sistema.is_dir():
+        for key in CHANNEL_SUBDIRS:
+            paths[key] = channel_subdir(channel_root, key)
+        return paths
+
+    channel_root.mkdir(parents=True, exist_ok=True)
+    # Reorganiza pastas no layout antigo (01_gravando, 02_para_processar...) antes de criar as novas.
+    migrate_channel_layout(channel_root)
 
     for key in CHANNEL_SUBDIRS:
         dir_path = channel_subdir(channel_root, key)
         dir_path.mkdir(parents=True, exist_ok=True)
         paths[key] = dir_path
     _hide_folder(sistema)
+    _STRUCTURE_CHECKED[key_root] = time.time()
 
     if not paths["estado_live"].exists():
         paths["estado_live"].write_text(
@@ -807,6 +820,17 @@ def load_channels_config(config_path: Path | None = None) -> dict[str, Any]:
         if not path.exists():
             return {"padroes": {"modo_transcricao": DEFAULT_TRANSCRIPTION_MODE}, "canais": []}
 
+    # Cache por data/tamanho: o arquivo é lido dezenas de vezes por segundo (polling + watchers).
+    # Devolve uma cópia, porque quem chama pode alterar o dicionário antes de salvar.
+    try:
+        st = path.stat()
+        sig = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        sig = None
+    hit = _CONFIG_CACHE.get(str(path))
+    if sig is not None and hit is not None and hit[0] == sig:
+        return copy.deepcopy(hit[1])
+
     # Outro processo/thread pode estar gravando o arquivo: tenta de novo antes de falhar.
     for attempt in range(5):
         raw_text = path.read_text(encoding="utf-8-sig")
@@ -823,7 +847,12 @@ def load_channels_config(config_path: Path | None = None) -> dict[str, Any]:
     if isinstance(data["padroes"], dict):
         data["padroes"].setdefault("modo_transcricao", DEFAULT_TRANSCRIPTION_MODE)
     data.setdefault("canais", [])
+    if sig is not None:
+        _CONFIG_CACHE[str(path)] = (sig, copy.deepcopy(data))
     return data
+
+
+_CONFIG_CACHE: dict[str, tuple[tuple[str, int, int], dict[str, Any]]] = {}
 
 
 def format_hms(seconds: float) -> str:
