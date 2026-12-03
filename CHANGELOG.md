@@ -1,5 +1,10 @@
 # Changelog
 
+## Versao 1.3.4
+### Chat da Twitch e foto do canal
+- O chat da Twitch agora conecta pela porta 443 (a mesma do HTTPS) e so usa a 6697 como reserva. Em muitas redes, provedores e antivirus as portas de chat (6697/6667) sao bloqueadas e o chat ficava "indisponivel (WinError 10054)" a live inteira.
+- Foto do canal: com o canal offline a Twitch as vezes devolve uma pagina generica cuja imagem e o logo da Twitch, e o app guardava esse logo como foto por 7 dias. Agora o logo e ignorado, o app tenta de novo algumas vezes e, se nao conseguir, tenta de novo em 20 min (enquanto isso aparece a inicial do canal). Fotos antigas que eram o logo sao descartadas sozinhas.
+
 ## Versao 1.3.3
 ### Clipes saem mais rapido
 - A codificacao dos clipes na GPU (NVENC) usa um modo mais rapido: 5 clipes de 30 s de um bloco 1080p60 em ~21 s em vez de ~31 s, com a mesma qualidade visual (arquivos ~20% maiores).
