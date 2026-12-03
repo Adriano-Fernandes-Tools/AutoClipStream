@@ -191,10 +191,18 @@ def _detect_platform(url: str) -> str:
 
 
 def _save_channels_config(cfg: dict[str, Any]) -> None:
-    CANAIS_CONFIG_FILE.write_text(
-        json.dumps(cfg, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    # Escrita atômica: os watchers leem o canais.json a cada poucos segundos e,
+    # com write_text direto, pegavam o arquivo vazio ("Expecting value").
+    tmp = CANAIS_CONFIG_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    for attempt in range(10):
+        try:
+            os.replace(str(tmp), str(CANAIS_CONFIG_FILE))
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
 
 
 def _count_videos(folder: Path, recursive: bool = False) -> int:
@@ -513,6 +521,15 @@ RECORDER_MGR = RecorderManager()
 JOB_MGR = JobManager()
 SERVER_REF: dict[str, Any] = {"server": None}
 ANALYZE_CANCEL_EVENTS: dict[str, threading.Event] = {}
+# Blocos sendo transcritos fora do JOB_MGR (auto-clip / Gerar cortes): o watcher de
+# transcrição automática não dispara outro Whisper enquanto houver algum aqui.
+_TRANSCRIBING: set[str] = set()
+_TRANSCRIBING_LOCK = threading.Lock()
+
+
+def _is_transcribing_sync() -> bool:
+    with _TRANSCRIBING_LOCK:
+        return bool(_TRANSCRIBING)
 
 
 def _list_untranscribed_queue_files(cfg: dict[str, Any] | None = None) -> list[Path]:
@@ -587,7 +604,7 @@ class AutoTranscribeWatcher:
         while not self._stop_event.is_set():
             try:
                 cfg = load_channels_config()
-                if not JOB_MGR.snapshot()["running"]:
+                if not JOB_MGR.snapshot()["running"] and not _is_transcribing_sync():
                     candidatos = _list_untranscribed_queue_files(cfg)
                     por_canal: dict[str, list[Path]] = {}
                     for arquivo in candidatos:
@@ -641,8 +658,13 @@ def _resolve_transcript_json(mkv_path: Path, pre_dir: Path) -> Path | None:
     if candidate.exists():
         return candidate
 
-    # 2 & 3. scan processing and editing batch folders
     channel_dir = channel_root_of(mkv_path) or mkv_path.parent.parent  # canais/<canal>/
+    # 1b. _sistema/transcricoes do canal (onde o Whisper grava, mesmo para vídeo dentro de lote)
+    sys_json = channel_subdir(channel_dir, "transcricoes") / f"{mkv_path.stem}.json"
+    if sys_json.exists():
+        return sys_json
+
+    # 2 & 3. scan processing and editing batch folders
     for batch_root in ("03_em_processamento", "04_para_edicao"):
         batch_base = channel_subdir(channel_dir, batch_root)
         if not batch_base.exists():
@@ -692,6 +714,21 @@ def _run_pre_transcribe_sync(
         str(mkv_path),
     )
     append_log("WHISPER", f"Transcrevendo áudio com Whisper: {mkv_path.name}...", channel=channel)
+    key = str(mkv_path)
+    with _TRANSCRIBING_LOCK:
+        _TRANSCRIBING.add(key)
+    try:
+        return _run_pre_transcribe_proc(channel, cmd, cancel_ev)
+    finally:
+        with _TRANSCRIBING_LOCK:
+            _TRANSCRIBING.discard(key)
+
+
+def _run_pre_transcribe_proc(
+    channel: str,
+    cmd: list[str],
+    cancel_ev: threading.Event | None,
+) -> bool:
     try:
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
@@ -1011,14 +1048,33 @@ def trigger_lote_ai_and_xml(channel: str, lote: str) -> tuple[bool, str]:
     return True, f"Análise de IA e geração de XML iniciadas para o lote '{lote}'."
 
 
+def _analysis_used_transcript(analysis: dict[str, Any], modo_tr: str) -> bool:
+    """True se a análise já considerou a transcrição (ou se ela está desativada no canal).
+
+    `transcricao_usada` é gravado pelo analyze_block mesmo quando o Whisper não achou fala;
+    análises antigas (sem o campo) contam pelo texto/IA.
+    """
+    if modo_tr == "desativado":
+        return True
+    if "transcricao_usada" in analysis:
+        return bool(analysis.get("transcricao_usada"))
+    return bool(analysis.get("has_transcript")) or float(analysis.get("text_score") or 0) > 0 or analysis.get("ai_score") is not None
+
+
 class AutoClipWatcher:
-    """Monitora blocos pré-transcritos e corta clipes automaticamente quando modo_analise == 'automatico'."""
+    """Monitora blocos gravados e corta clipes automaticamente quando modo_corte == 'automatico'.
+
+    Antes de analisar, garante a transcrição do bloco (Whisper), a menos que a
+    transcrição esteja desativada no canal.
+    """
 
     def __init__(self) -> None:
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._processed: set[str] = set()
+        self._tr_failed: dict[str, tuple[int, float]] = {}
+        self.current_file: str = ""  # gravação sendo transcrita/analisada/cortada agora
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -1074,7 +1130,12 @@ class AutoClipWatcher:
                         continue
 
                     # Preparação de Lotes Automática se o canal estiver configurado para 'automatico'
-                    if ch_modo_lote == "automatico" and not JOB_MGR.snapshot()["running"]:
+                    if (
+                        ch_modo_lote == "automatico"
+                        and not JOB_MGR.snapshot()["running"]
+                        and not _is_transcribing_sync()
+                        and ch_name not in ANALYZE_CANCEL_EVENTS
+                    ):
                         agora_ts = time.time()
                         blocos_prontos = [
                             f
@@ -1082,14 +1143,16 @@ class AutoClipWatcher:
                             if f.is_file()
                             and f.suffix.lower() in VIDEO_EXTENSIONS
                             and (agora_ts - f.stat().st_mtime) >= 60.0
+                            and str(f) != self.current_file
+                            # Com cortes em Auto, o bloco só vai para a timeline depois de cortado.
+                            and (ch_modo_corte != "automatico" or find_block_analysis(ch_name, f.stem) is not None)
                         ]
                         if blocos_prontos:
-                            JOB_MGR.start_job(
-                                "preparar-lote",
-                                ch_name,
-                                "preparar_lote.py",
-                                ["--canal", ch_name],
-                            )
+                            lote_args = ["--canal", ch_name, "--arquivos", *[f.name for f in blocos_prontos]]
+                            modo_tr_lote = str((entry or {}).get("modo_transcricao") or padroes.get("modo_transcricao", "manual")).lower()
+                            if modo_tr_lote == "desativado":
+                                lote_args.append("--sem-whisper")
+                            JOB_MGR.start_job("preparar-lote", ch_name, "preparar_lote.py", lote_args)
 
                     # Geração de XML Automática se o canal estiver configurado para 'automatico'
                     if ch_modo_xml == "automatico" and not JOB_MGR.snapshot()["running"]:
@@ -1110,46 +1173,73 @@ class AutoClipWatcher:
                         ch_config.update({k: v for k, v in entry.items() if v is not None})
                     min_score = float(ch_config.get("auto_clip_min_score", min_score_default))
                     custom_output = str(ch_config.get("output_dir", custom_output_default)).strip()
+                    if ch_name in ANALYZE_CANCEL_EVENTS:
+                        continue  # "Gerar cortes" manual em andamento neste canal
 
                     for mkv_path in sorted(dir_fila.iterdir()):
+                        self.current_file = ""
                         if self._stop_event.is_set():
                             break
                         if not mkv_path.is_file() or mkv_path.suffix.lower() not in VIDEO_EXTENSIONS:
                             continue
 
                         transcript_json = _resolve_transcript_json(mkv_path, pre_dir)
-                        # Se modo de transcrição for automático, aguarda o Whisper concluir antes de analisar.
-                        # Regra: se não há transcrição ainda, só avança se o JOB_MGR não estiver rodando
-                        # (i.e., Whisper terminou ou nunca foi disparado) E o arquivo já é antigo o suficiente.
                         modo_tr = str(ch_config.get("modo_transcricao", padroes.get("modo_transcricao", "automatico"))).lower()
-                        if modo_tr == "automatico" and transcript_json is None:
-                            # Se há um job rodando (Whisper provavelmente), aguarda sem timeout
-                            if JOB_MGR.snapshot()["running"]:
-                                continue
-                            # Sem job rodando: aguarda pelo menos 60s após o arquivo parar de ser escrito
-                            # para garantir que o gravador fechou o segmento antes de analisar
-                            try:
-                                age = time.time() - mkv_path.stat().st_mtime
-                            except OSError:
-                                age = 0
-                            if age < 60:
-                                continue
 
                         marker_file = find_block_analysis(ch_name, mkv_path.stem) or block_analysis_path(ch_name, mkv_path.stem)
-                        # Reanalize if: transcript is now available but the previous analysis was audio-only
-                        # (text_score == 0 means Whisper hadn't run yet when the marker was written).
-                        should_reanalyze = False
+                        old_m: dict[str, Any] | None = None
                         if marker_file.exists():
                             try:
                                 old_m = json.loads(marker_file.read_text(encoding="utf-8"))
-                                was_audio_only = old_m.get("text_score", 0) == 0 and old_m.get("ai_score") is None
-                                if transcript_json is not None and was_audio_only:
-                                    should_reanalyze = True
                             except Exception:
-                                pass
-
+                                old_m = None
                         out_base_check = block_clips_dir(ch_name, mkv_path.stem)
                         has_clips = out_base_check.exists() and any(out_base_check.glob("*.mp4"))
+
+                        # Bloco já analisado com a transcrição (mesmo que o Whisper não tenha achado fala)
+                        # e com clipes: nada a fazer. Evita o loop de reanálise de blocos sem fala.
+                        if old_m is not None and has_clips and _analysis_used_transcript(old_m, modo_tr):
+                            continue
+
+                        # Regra: clipe sempre usa a transcrição. Só pula o Whisper se a transcrição
+                        # estiver desativada no canal; manual ou automático, transcreve aqui se faltar.
+                        if transcript_json is None and modo_tr != "desativado":
+                            if JOB_MGR.snapshot()["running"] or _is_transcribing_sync():
+                                continue  # Whisper (ou outra tarefa) em andamento: tenta no próximo ciclo
+                            try:
+                                age = time.time() - mkv_path.stat().st_mtime
+                            except OSError:
+                                continue
+                            if age < 15:
+                                continue  # bloco acabou de chegar em gravacoes/
+                            key = str(mkv_path)
+                            fails, last_try = self._tr_failed.get(key, (0, 0.0))
+                            if fails >= 2 and time.time() - last_try < 600:
+                                continue  # falhou 2x: espera 10 min antes de tentar de novo
+                            self.current_file = key
+                            _run_pre_transcribe_sync(ch_name, mkv_path, cancel_ev=self._stop_event)
+                            if self._stop_event.is_set():
+                                break
+                            transcript_json = _resolve_transcript_json(mkv_path, pre_dir)
+                            if transcript_json is None:
+                                fails += 1
+                                self._tr_failed[key] = (fails, time.time())
+                                if fails >= 2:
+                                    append_log(
+                                        "AUTO-CLIP",
+                                        f"[AVISO] Transcrição de {mkv_path.name} falhou {fails}x. O clipe não é gerado "
+                                        "sem transcrição; nova tentativa em 10 min (ou use Transcrever na gravação).",
+                                        channel=ch_name,
+                                    )
+                                continue
+                            self._tr_failed.pop(key, None)
+
+                        # Reanalisa se a análise anterior foi feita sem a transcrição que agora existe.
+                        should_reanalyze = (
+                            old_m is not None
+                            and transcript_json is not None
+                            and not _analysis_used_transcript(old_m, modo_tr)
+                        )
 
                         if should_reanalyze:
                             self._processed.discard(str(mkv_path))
@@ -1164,10 +1254,11 @@ class AutoClipWatcher:
                                 append_log("AUTO-CLIP", f"Reanálise com transcrição: clips antigos (sem texto) removidos de {out_base_check.name}", channel=ch_name)
                         elif marker_file.exists() and has_clips:
                             continue
-                        elif str(mkv_path) in self._processed and has_clips:
-                            continue
+                        elif str(mkv_path) in self._processed:
+                            continue  # já analisado nesta sessão (mesmo sem momento bom o bastante)
 
                         self._processed.add(str(mkv_path))
+                        self.current_file = str(mkv_path)
                         entry, _ = _find_channel_entry(ch_name)
                         canal_jogo = str(entry.get("jogo") or "auto").strip().lower() if entry else "auto"
                         canal_url = str(entry.get("url") or "") if entry else ""
@@ -1223,7 +1314,7 @@ class AutoClipWatcher:
                                     _cortar_trecho(mkv_path, clip_file, inicio, dur_corte, modo_copia=False, encoder="auto", channel=ch_name)
 
                                     srt_ok = _write_clip_srt(mkv_path, pre_dir, inicio, dur_corte, clip_file)
-                                    lbl = "★ Clip e legenda (.srt) extraídos" if srt_ok else "★ Clip extraído (sem transcrição)"
+                                    lbl = "★ Clip e legenda (.srt) extraídos" if srt_ok else ("★ Clip extraído (sem fala no trecho)" if _resolve_transcript_json(mkv_path, pre_dir) else "★ Clip extraído (sem transcrição)")
                                     append_log("AUTO-CLIP", f"{lbl} ({format_mmss(inicio)} -> {format_mmss(inicio+dur_corte)}): {clip_file.name}", channel=ch_name)
                                     cortes_feitos += 1
 
@@ -1231,12 +1322,12 @@ class AutoClipWatcher:
                                 # Only delete the source block if the clip was made WITH transcript context.
                                 # Without a transcript the auto-clip result is audio-only and may be poor quality;
                                 # keeping the file allows a re-analysis once Whisper finishes.
-                                had_transcript = transcript_json is not None
+                                had_transcript = transcript_json is not None or modo_tr == "desativado"
                                 if deletar_bloco and cortes_feitos > 0 and had_transcript:
                                     try:
                                         mkv_path.unlink(missing_ok=True)
                                         mkv_path.with_suffix(".chat.jsonl").unlink(missing_ok=True)
-                                        append_log("AUTO-CLIP", f"Bloco da fila (02_para_processar) removido para economizar espaço: {mkv_path.name}", channel=ch_name)
+                                        append_log("AUTO-CLIP", f"Gravação removida após os clipes para economizar espaço: {mkv_path.name}", channel=ch_name)
                                     except Exception as del_err:
                                         append_log("AUTO-CLIP", f"Aviso ao remover bloco da fila: {del_err}", channel=ch_name)
                             except Exception as exc:
@@ -1244,6 +1335,7 @@ class AutoClipWatcher:
 
             except Exception as exc:
                 append_log("AUTO-CLIP", f"Erro no auto-clip: {exc}", channel=ch_name if 'ch_name' in locals() else "")
+            self.current_file = ""
 
             self._wake_event.wait(6.0)
             self._wake_event.clear()
@@ -2462,7 +2554,8 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                         break
 
                     transcript_json = _resolve_transcript_json(mkv_path, pre_dir)
-                    if transcript_json is None and not is_from_lote and modo_tr != "desativado":
+                    # Clipe sempre com transcrição, exceto se ela estiver desativada no canal.
+                    if transcript_json is None and modo_tr != "desativado":
                         _run_pre_transcribe_sync(channel, mkv_path, cancel_ev=cancel_ev)
                         if cancel_ev.is_set():
                             append_log("AUTO-CLIP", f"Análise de cortes interrompida pelo usuário para '{channel}'.", channel=channel)
@@ -2474,7 +2567,8 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                     if transcript_json is not None:
                         append_log("AUTO-CLIP", f"Analisando com Whisper + áudio + chat/cenas{ai_tag}: {mkv_path.name}...", channel=channel)
                     else:
-                        append_log("AUTO-CLIP", f"Analisando sem transcrição (áudio + chat/cenas): {mkv_path.name}...", channel=channel)
+                        motivo = "transcrição desativada" if modo_tr == "desativado" else "a transcrição falhou"
+                        append_log("AUTO-CLIP", f"Analisando sem transcrição ({motivo}; áudio + chat/cenas): {mkv_path.name}...", channel=channel)
 
                     analysis = analyze_block(
                         channel,
@@ -2534,7 +2628,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
 
                                 # Resolve transcript at cut time — file may have moved to a batch folder
                                 srt_ok = _write_clip_srt(mkv_path, pre_dir, inicio, dur_corte, clip_file)
-                                lbl = "★ Clip e legenda (.srt) salvos" if srt_ok else "★ Clip salvo (sem transcrição)"
+                                lbl = "★ Clip e legenda (.srt) salvos" if srt_ok else ("★ Clip salvo (sem fala no trecho)" if _resolve_transcript_json(mkv_path, pre_dir) else "★ Clip salvo (sem transcrição)")
                                 append_log("AUTO-CLIP", f"{lbl}: {clip_file.name}", channel=channel)
                                 cortes_total += 1
                                 cortes_bloco += 1
@@ -2543,7 +2637,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                             if deletar_bloco and cortes_bloco > 0 and not is_from_lote and not cancel_ev.is_set():
                                 try:
                                     mkv_path.unlink(missing_ok=True)
-                                    append_log("AUTO-CLIP", f"Bloco da fila (02_para_processar) removido para economizar espaço: {mkv_path.name}", channel=channel)
+                                    append_log("AUTO-CLIP", f"Gravação removida após os clipes para economizar espaço: {mkv_path.name}", channel=channel)
                                 except Exception as del_err:
                                     append_log("AUTO-CLIP", f"Aviso ao remover bloco da fila: {del_err}", channel=channel)
                         except Exception as exc:
@@ -2619,11 +2713,18 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 idx = len(list(out_base.glob("*.mp4"))) + 1
                 slug = _slugify(descricao or f"momento_{int(center)}s", max_len=36)
                 clip_file = out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4"
+                pre_dir = (src.parent / "transcricoes") if src.parent.parent in (ch_paths["03_em_processamento"], ch_paths["04_para_edicao"]) else ch_paths["transcricoes"]
+                ch_cfg = dict(padroes)
+                ch_cfg.update({k: v for k, v in (entry or {}).items() if v is not None})
+                modo_tr = str(ch_cfg.get("modo_transcricao", "manual")).strip().lower()
+                if modo_tr != "desativado" and _resolve_transcript_json(src, pre_dir) is None:
+                    _run_pre_transcribe_sync(channel, src, cancel_ev=cancel_ev)
+                    if cancel_ev.is_set():
+                        raise TaskCancelled()
                 append_log("AUTO-CLIP", f"Clipando momento {format_mmss(center)} de {src.name}...", channel=channel)
                 _cortar_trecho(src, clip_file, inicio, dur_corte, modo_copia=False, encoder="auto", channel=channel)
-                pre_dir = (src.parent / "transcricoes") if src.parent.parent in (ch_paths["03_em_processamento"], ch_paths["04_para_edicao"]) else ch_paths["transcricoes"]
                 srt_ok = _write_clip_srt(src, pre_dir, inicio, dur_corte, clip_file)
-                lbl = "★ Clip e legenda (.srt) salvos" if srt_ok else "★ Clip salvo (sem transcrição)"
+                lbl = "★ Clip e legenda (.srt) salvos" if srt_ok else ("★ Clip salvo (sem fala no trecho)" if _resolve_transcript_json(src, pre_dir) else "★ Clip salvo (sem transcrição)")
                 append_log("AUTO-CLIP", f"{lbl}: {clip_file.name}", channel=channel)
             except TaskCancelled:
                 append_log("AUTO-CLIP", "[AVISO] Corte do momento cancelado pelo usuário.", channel=channel)
@@ -2843,6 +2944,8 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             return
 
         busy = self._channel_busy_reason(channel)
+        if not busy and AUTO_CLIP.current_file == str(video):
+            busy = "O corte automático está processando esta gravação. Aguarde terminar."
         if busy:
             self._send_json(HTTPStatus.CONFLICT, {"error": busy})
             return
@@ -2883,7 +2986,18 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                     shutil.move(str(src), str(dest / src.name))
             append_log("APP", f"Gravação {name} movida para descartados.", channel=channel)
         elif action == "delete":
-            _rm(video)
+            # Apaga o vídeo primeiro: se ele estiver aberto (FFmpeg/Whisper lendo), avisa
+            # em vez de dizer "excluída" e deixar o vídeo sem transcrição na pasta.
+            try:
+                video.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if video.exists():
+                self._send_json(
+                    HTTPStatus.CONFLICT,
+                    {"error": "Não foi possível excluir: o vídeo está em uso (provavelmente pelo corte automático). Tente de novo em instantes."},
+                )
+                return
             for src in sidecars:
                 _rm(src)
             append_log("APP", f"Gravação {name} excluída.", channel=channel)
