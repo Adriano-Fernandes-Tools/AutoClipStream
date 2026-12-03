@@ -948,6 +948,48 @@ def _model_preload_loop(stop_ev: threading.Event) -> None:
             pass
 
 
+CLIPS_SIMULTANEOS_NVENC = 2
+
+
+def _extract_clips(
+    src: Path,
+    jobs: list[tuple[Path, float, float]],
+    channel: str,
+    on_done: Callable[[Path, float, float], None],
+    cancel_ev: threading.Event | None = None,
+) -> None:
+    """Corta os clipes `jobs` = [(arquivo, início, duração)], chamando on_done na ordem.
+
+    O 1º sai sozinho (descobre se o NVENC funciona). Com NVENC os demais saem 2 por vez:
+    GPUs com mais de um codificador NVENC aceleram e com um só não perde tempo. Na CPU
+    (libx264) continua 1 por vez, para não pesar no PC durante a gravação.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from config import _CANCEL_LOCAL
+    from cortar_marcadores import _cortar_trecho, nvenc_funcionando
+
+    ev = cancel_ev or getattr(_CANCEL_LOCAL, "event", None)
+
+    def _one(job: tuple[Path, float, float]) -> tuple[Path, float, float]:
+        set_thread_cancel_event(ev)
+        if ev is not None and ev.is_set():
+            raise TaskCancelled()
+        _cortar_trecho(src, job[0], job[1], job[2], modo_copia=False, encoder="auto", channel=channel)
+        return job
+
+    if not jobs:
+        return
+    on_done(*_one(jobs[0]))
+    resto = jobs[1:]
+    if not resto:
+        return
+    workers = CLIPS_SIMULTANEOS_NVENC if nvenc_funcionando() else 1
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="clip") as ex:
+        for job in ex.map(_one, resto):  # resultados na ordem dos clipes
+            on_done(*job)
+
+
 _LLAMA_PRELOADING = threading.Lock()
 _PRELOAD_STOP = threading.Event()
 
@@ -1529,7 +1571,7 @@ class AutoClipWatcher:
                 cfg = load_channels_config()
                 padroes = cfg.get("padroes", {})
                 from auto_clip import analyze_block, save_auto_markers
-                from cortar_marcadores import _cortar_trecho, _slugify
+                from cortar_marcadores import _slugify
                 from premiere_xml import probe_video
 
                 min_score_default = float(padroes.get("auto_clip_min_score", DEFAULT_AUTO_CLIP_SCORE))
@@ -1736,6 +1778,7 @@ class AutoClipWatcher:
                                     min_distance_sec=min_dist,
                                     dur_video=dur_video,
                                 )
+                                jobs: list[tuple[Path, float, float]] = []
                                 for idx, m in enumerate(top_momentos, start=1):
                                     center = float(m.get("segundo", 0))
                                     inicio, dur_corte = _compute_clip_window(center, dur_video, clip_dur)
@@ -1743,13 +1786,16 @@ class AutoClipWatcher:
                                         continue
                                     desc = str(m.get("descricao") or f"momento_{idx}")
                                     slug = _slugify(desc, max_len=36)
-                                    clip_file = out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4"
-                                    _cortar_trecho(mkv_path, clip_file, inicio, dur_corte, modo_copia=False, encoder="auto", channel=ch_name)
+                                    jobs.append((out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4", inicio, dur_corte))
 
+                                def _clip_ok(clip_file: Path, inicio: float, dur_corte: float) -> None:
+                                    nonlocal cortes_feitos
                                     srt_ok = _write_clip_srt(mkv_path, pre_dir, inicio, dur_corte, clip_file)
                                     lbl = "★ Clip e legenda (.srt) extraídos" if srt_ok else ("★ Clip extraído (sem fala no trecho)" if _resolve_transcript_json(mkv_path, pre_dir) else "★ Clip extraído (sem transcrição)")
                                     append_log("AUTO-CLIP", f"{lbl} ({format_mmss(inicio)} -> {format_mmss(inicio+dur_corte)}): {clip_file.name}", channel=ch_name)
                                     cortes_feitos += 1
+
+                                _extract_clips(mkv_path, jobs, ch_name, _clip_ok, cancel_ev=self._stop_event)
 
                                 deletar_bloco = bool((entry or {}).get("deletar_bloco_apos_clip", False))
                                 # Only delete the source block if the clip was made WITH transcript context.
@@ -1763,6 +1809,8 @@ class AutoClipWatcher:
                                         append_log("AUTO-CLIP", f"Gravação removida após os clipes para economizar espaço: {mkv_path.name}", channel=ch_name)
                                     except Exception as del_err:
                                         append_log("AUTO-CLIP", f"Aviso ao remover bloco da fila: {del_err}", channel=ch_name)
+                            except TaskCancelled:
+                                break  # app fechando
                             except Exception as exc:
                                 append_log("AUTO-CLIP", f"Aviso ao cortar clip: {exc}", channel=ch_name)
 
@@ -2994,7 +3042,7 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             set_thread_cancel_event(cancel_ev)
             try:
                 from auto_clip import analyze_block, save_auto_markers
-                from cortar_marcadores import _cortar_trecho, _slugify
+                from cortar_marcadores import _slugify
                 from premiere_xml import probe_video
 
                 cfg = load_channels_config()
@@ -3125,24 +3173,26 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                                 min_distance_sec=min_dist,
                                 dur_video=dur_video,
                             )
+                            jobs: list[tuple[Path, float, float]] = []
                             for idx, m in enumerate(top_momentos, start=1):
-                                if cancel_ev.is_set():
-                                    break
                                 center = float(m.get("segundo", 0))
                                 inicio, dur_corte = _compute_clip_window(center, dur_video, clip_dur)
                                 if dur_corte <= 2.0:
                                     continue
                                 desc = str(m.get("descricao") or f"momento_{idx}")
                                 slug = _slugify(desc, max_len=36)
-                                clip_file = out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4"
-                                _cortar_trecho(mkv_path, clip_file, inicio, dur_corte, modo_copia=False, encoder="auto", channel=channel)
+                                jobs.append((out_base / f"{idx:02d}_{slug}_{int(center)}s.mp4", inicio, dur_corte))
 
+                            def _clip_ok(clip_file: Path, inicio: float, dur_corte: float) -> None:
+                                nonlocal cortes_total, cortes_bloco
                                 # Resolve transcript at cut time — file may have moved to a batch folder
                                 srt_ok = _write_clip_srt(mkv_path, pre_dir, inicio, dur_corte, clip_file)
                                 lbl = "★ Clip e legenda (.srt) salvos" if srt_ok else ("★ Clip salvo (sem fala no trecho)" if _resolve_transcript_json(mkv_path, pre_dir) else "★ Clip salvo (sem transcrição)")
                                 append_log("AUTO-CLIP", f"{lbl}: {clip_file.name}", channel=channel)
                                 cortes_total += 1
                                 cortes_bloco += 1
+
+                            _extract_clips(mkv_path, jobs, channel, _clip_ok, cancel_ev=cancel_ev)
 
                             deletar_bloco = bool((entry or {}).get("deletar_bloco_apos_clip", False))
                             if deletar_bloco and cortes_bloco > 0 and not is_from_lote and not cancel_ev.is_set():
@@ -3151,6 +3201,8 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                                     append_log("AUTO-CLIP", f"Gravação removida após os clipes para economizar espaço: {mkv_path.name}", channel=channel)
                                 except Exception as del_err:
                                     append_log("AUTO-CLIP", f"Aviso ao remover bloco da fila: {del_err}", channel=channel)
+                        except TaskCancelled:
+                            raise
                         except Exception as exc:
                             append_log("AUTO-CLIP", f"Erro ao cortar clip: {exc}", channel=channel)
 

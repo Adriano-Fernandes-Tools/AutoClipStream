@@ -1,5 +1,12 @@
 # Changelog
 
+## Versao 1.3.3
+### Clipes saem mais rapido
+- A codificacao dos clipes na GPU (NVENC) usa um modo mais rapido: 5 clipes de 30 s de um bloco 1080p60 em ~21 s em vez de ~31 s, com a mesma qualidade visual (arquivos ~20% maiores).
+- Com NVENC, os clipes de um bloco saem 2 de cada vez (placas com mais de um codificador NVENC ganham ainda mais; com um so, nao fica mais lento). Na CPU (libx264) continuam 1 por vez.
+- A extracao de clipes roda com prioridade baixa, sem disputar CPU com a gravacao.
+- Cancelar "Gerar cortes" no meio da extracao nao mostra mais "Erro ao cortar clip".
+
 ## Versao 1.3.2
 ### Biblioteca de cortes mais leve
 - Selecionar um clipe troca so o player: a lista nao e recriada, as miniaturas nao recarregam e a rolagem fica onde estava.
