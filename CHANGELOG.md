@@ -1,5 +1,16 @@
 # Changelog
 
+## Versao 1.4.0
+### Aba Publicar (em breve)
+- Nova aba "Publicar" com a etiqueta "em breve": mostra a tela de publicacao borrada (com os seus clipes ao fundo), sem clique, e o aviso do que vem por cima (postar os clipes 9:16 no YouTube Shorts, TikTok e Instagram Reels).
+- Por tras, a publicacao ja esta pronta e desligada por uma chave (`PUBLICAR_ATIVO` no `publisher.py`; cada rede tambem tem a sua em `REDES_ATIVAS`). Enquanto desligada, a fila nao roda, as rotas `/api/publish/*` recusam e o botao "Publicar" do player nao aparece.
+- O que fica pronto para quando ligar:
+  - escolher clipes da biblioteca e usar o 9:16 pronto ou gerar com o preset vertical do canal;
+  - titulo, descricao e hashtags sugeridos pela IA (ou texto automatico sem IA), editaveis;
+  - fila com status, "Tentar de novo", remover e "Copiar texto"; video e `.txt` do post em `canais/<canal>/para_postar/<data>/`;
+  - envio para o YouTube Shorts com a conta de quem usa o programa (login do Google, varias contas, privacidade por canal, envio retomavel se a internet cair, pausa de 30 min no limite diario, permissao criptografada pelo Windows);
+  - envio para TikTok e Instagram Reels escrito, mas dependente da aprovacao dos apps em cada plataforma.
+
 ## Versao 1.3.4
 ### Chat da Twitch e foto do canal
 - O chat da Twitch agora conecta pela porta 443 (a mesma do HTTPS) e so usa a 6697 como reserva. Em muitas redes, provedores e antivirus as portas de chat (6697/6667) sao bloqueadas e o chat ficava "indisponivel (WinError 10054)" a live inteira.

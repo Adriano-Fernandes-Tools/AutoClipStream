@@ -1825,6 +1825,226 @@ class AutoClipWatcher:
 AUTO_CLIP = AutoClipWatcher()
 
 
+class PublishWorker:
+    """Processa a fila de publicação (aba Publicar): gera o 9:16 que faltar e prepara o post.
+
+    O 9:16 é gerado pelo editar_vertical.py como uma tarefa normal do app (aparece em
+    "tarefa em andamento" e espera outras tarefas terminarem), todos os clipes pendentes
+    do canal numa só especificação para carregar o Whisper das legendas uma vez.
+    """
+
+    def __init__(self) -> None:
+        self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
+        self._upload_wake = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._upload_thread: threading.Thread | None = None
+        self._pausa_ate: dict[str, float] = {}  # rede -> até quando os envios esperam
+
+    def start(self) -> None:
+        import publisher
+
+        if not publisher.PUBLICAR_ATIVO:  # aba Publicar desligada ("em breve")
+            return
+        if self._thread is not None and self._thread.is_alive():
+            return
+        try:
+            for ch in list_channel_names():
+                publisher.reset_interrupted(ch)
+        except Exception:
+            pass
+        self._thread = threading.Thread(target=self._loop, name="publish-worker", daemon=True)
+        self._thread.start()
+        # Envio para as redes em outra thread: só usa a internet, não espera a fila de tarefas.
+        self._upload_thread = threading.Thread(target=self._upload_loop, name="publish-upload", daemon=True)
+        self._upload_thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._wake_event.set()
+        self._upload_wake.set()
+
+    def wake(self) -> None:
+        self._wake_event.set()
+        self._upload_wake.set()
+
+    def wake_uploads(self, reset_pause: bool = False) -> None:
+        if reset_pause:
+            self._pausa_ate.clear()
+        self._upload_wake.set()
+
+    # --- envio para as redes ----------------------------------------------------
+
+    def _pausada(self, rede: str) -> bool:
+        return time.time() < self._pausa_ate.get(rede, 0.0)
+
+    def _upload_loop(self) -> None:
+        import publisher
+
+        while not self._stop_event.is_set():
+            try:
+                for rede in publisher.redes_ativas():
+                    for ch in list_channel_names():
+                        for it in publisher.pending_uploads(ch, rede):
+                            if self._stop_event.is_set() or self._pausada(rede):
+                                break
+                            self._upload_rede(ch, it, rede)
+            except Exception as exc:
+                append_log("PUBLICAR", f"Erro no envio para as redes: {exc}")
+            self._upload_wake.wait(15.0)
+            self._upload_wake.clear()
+
+    def _upload_rede(self, ch: str, it: dict[str, Any], rede: str) -> None:
+        import publisher
+
+        mod = publisher.rede_module(rede)
+        d = (it.get("destinos") or {}).get(rede) or {}
+        item_id = it["id"]
+
+        def _set(**f: Any) -> None:
+            publisher.update_destino(ch, item_id, rede, **f)
+
+        arq = Path(it.get("arquivo") or "")
+        if not it.get("arquivo") or not arq.is_file():
+            _set(status=publisher.ERRO, erro="O vídeo preparado não existe mais em para_postar/.")
+            return
+        conta = str(d.get("conta") or "")
+        if not mod.STORE.has(conta):
+            _set(status=publisher.ERRO, erro=f"A conta do {mod.NOME} escolhida não está mais conectada.")
+            return
+        nome = mod.STORE.name(conta)
+        _set(status=publisher.ENVIANDO, erro="")
+        append_log("PUBLICAR", f"Enviando para o {mod.NOME} ({nome}): {it.get('titulo') or arq.name}", channel=ch)
+        ultimo = [-1.0]
+
+        def _prog(frac: float) -> None:
+            if frac >= 1.0 or frac - ultimo[0] >= 0.04:
+                ultimo[0] = frac
+                _set(progresso=round(frac * 100, 1))
+
+        try:
+            r = mod.upload_video(
+                conta, arq, str(it.get("titulo") or ""), str(it.get("descricao") or ""),
+                str(d.get("privacidade") or "public"), on_progress=_prog, cancel=self._stop_event,
+                session_url=str(d.get("sessao") or ""), on_session=lambda url: _set(sessao=url),
+            )
+            _set(status=publisher.ENVIADO, video_id=r["id"], url=r["url"], progresso=100.0, sessao="",
+                 erro=str(r.get("aviso") or ""), enviado_em=datetime.now().isoformat(timespec="seconds"))
+            append_log("PUBLICAR", f"No {mod.NOME} ({nome}): {r['url']}", channel=ch)
+            if r.get("aviso"):
+                append_log("PUBLICAR", f"{mod.NOME}: {r['aviso']}", channel=ch)
+        except mod.Cancelado:
+            _set(status=publisher.AGUARDANDO)
+        except mod.RedeError as exc:
+            if exc.temporario:
+                # Cota/limite do dia ou rede instável: o item espera e os envios dessa rede pausam um pouco.
+                self._pausa_ate[rede] = time.time() + 30 * 60
+                _set(status=publisher.AGUARDANDO, erro=f"{exc} (nova tentativa automática em 30 min)")
+            else:
+                _set(status=publisher.ERRO, erro=str(exc), sessao="" if exc.reconectar else d.get("sessao", ""))
+            append_log("PUBLICAR", f"{mod.NOME}: {exc}", channel=ch)
+        except Exception as exc:
+            _set(status=publisher.ERRO, erro=f"Falha no envio: {exc}")
+            append_log("PUBLICAR", f"Falha no envio para o {mod.NOME}: {exc}", channel=ch)
+
+    def _loop(self) -> None:
+        import publisher
+
+        while not self._stop_event.is_set():
+            try:
+                for ch in list_channel_names():
+                    if self._stop_event.is_set():
+                        break
+                    if publisher.pending_items(ch):
+                        self._process_channel(ch)
+            except Exception as exc:
+                append_log("PUBLICAR", f"Erro na fila de publicação: {exc}")
+            self._wake_event.wait(10.0)
+            self._wake_event.clear()
+
+    def _wait_job_slot(self) -> bool:
+        while JOB_MGR.snapshot()["running"] or _is_transcribing_sync():
+            if self._stop_event.wait(2.0):
+                return False
+        return True
+
+    def _process_channel(self, ch: str) -> None:
+        import publisher
+        from premiere_xml import probe_video
+
+        itens = publisher.pending_items(ch)
+        precisa_9x16: list[dict[str, Any]] = []
+        prontos: list[tuple[dict[str, Any], Path]] = []
+        for it in itens:
+            vert = Path(it.get("vertical_path") or "") if it.get("vertical_path") else None
+            if it.get("usar_pronto") and vert is not None and vert.is_file():
+                prontos.append((it, vert))
+            elif it.get("src_path") and Path(it["src_path"]).is_file():
+                precisa_9x16.append(it)
+            else:
+                publisher.update_item(ch, it["id"], status=publisher.ERRO, erro="O vídeo do clipe não existe mais.")
+
+        for it, vert in prontos:
+            self._export(ch, it, vert)
+
+        if not precisa_9x16 or not self._wait_job_slot():
+            return
+        entry, _cfg = _find_channel_entry(ch)
+        specs: list[dict[str, Any]] = []
+        for it in precisa_9x16:
+            try:
+                dur = float(probe_video(Path(it["src_path"])).get("duration") or 30.0)
+                specs.append(publisher.build_vertical_clip_entry(ch, entry, it, dur))
+                publisher.update_item(ch, it["id"], status=publisher.GERANDO_9X16, erro="")
+            except Exception as exc:
+                publisher.update_item(ch, it["id"], status=publisher.ERRO, erro=f"Não deu para ler o clipe: {exc}")
+        if not specs:
+            return
+        spec_dir = ensure_channel_structure(ch)["cache"]
+        spec_dir.mkdir(parents=True, exist_ok=True)
+        spec_path = spec_dir / f"publicar_spec_{int(time.time())}.json"
+        spec_path.write_text(json.dumps({"clips": specs}, indent=2, ensure_ascii=False), encoding="utf-8")
+        append_log("PUBLICAR", f"Gerando {len(specs)} vídeo(s) 9:16 com o preset do canal para publicar...", channel=ch)
+        ok, msg = JOB_MGR.start_job("publicar", ch, "editar_vertical.py", ["--spec", str(spec_path)])
+        if not ok:
+            # Outra tarefa começou nesse meio-tempo: volta para a fila e tenta no próximo ciclo.
+            for it in precisa_9x16:
+                publisher.update_item(ch, it["id"], status=publisher.NA_FILA)
+            return
+        time.sleep(0.5)
+        while JOB_MGR.snapshot()["running"] and not self._stop_event.is_set():
+            self._stop_event.wait(1.0)
+        exit_code = JOB_MGR.snapshot().get("last_exit_code", 0)
+        for it, spec in zip(precisa_9x16, specs):
+            out = Path(spec["output_path"])
+            if exit_code == 0 and publisher.wait_for_file(out):
+                publisher.update_item(ch, it["id"], vertical_path=str(out))
+                self._export(ch, it, out)
+            elif self._stop_event.is_set():
+                publisher.update_item(ch, it["id"], status=publisher.NA_FILA)
+            else:
+                publisher.update_item(ch, it["id"], status=publisher.ERRO, erro="Falha ao gerar o 9:16 (veja o Log ao vivo).")
+        try:
+            spec_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _export(self, ch: str, it: dict[str, Any], vert: Path) -> None:
+        import publisher
+
+        try:
+            dest = publisher.export_item(ch, it, vert)
+            publisher.update_item(ch, it["id"], status=publisher.PRONTO, arquivo=str(dest), erro="")
+            append_log("PUBLICAR", f"Pronto para postar: {dest.parent.name}/{dest.name} (+ texto em .txt)", channel=ch)
+            if it.get("destinos"):
+                self._upload_wake.set()
+        except Exception as exc:
+            publisher.update_item(ch, it["id"], status=publisher.ERRO, erro=f"Falha ao preparar: {exc}")
+
+
+PUBLISHER = PublishWorker()
+
+
 def _count_lote_clips(lote_dir: Path, dir_cortes: Path) -> int:
     """Clipes MP4 já gerados para um lote: cortes do lote + cortes de cada bloco dele."""
     total = 0
@@ -2198,8 +2418,11 @@ def build_state_payload(logs_after: int = 0, logs_epoch: int = -1) -> dict[str, 
 
     from hardware_profile import detect_hardware_profile
 
+    import publisher
+
     return {
         "app_version": APP_VERSION,
+        "publicar_ativo": bool(publisher.PUBLICAR_ATIVO),
         "is_frozen": IS_FROZEN,
         "data_root": str(DATA_ROOT),
         "project_root": str(PROJECT_ROOT),
@@ -2365,6 +2588,21 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 except ValueError:
                     after, epoch = 0, -1
                 self._send_json(HTTPStatus.OK, build_state_payload(after, epoch))
+                return
+
+            if (path.startswith("/api/publish/") or path.startswith("/oauth/")) and self._publicar_bloqueado():
+                return
+
+            if path == "/api/publish/queue":
+                self._handle_publish_queue(urllib.parse.parse_qs(parsed.query))
+                return
+
+            if path == "/api/publish/accounts":
+                self._handle_publish_accounts(urllib.parse.parse_qs(parsed.query))
+                return
+
+            if path in ("/oauth/youtube", "/oauth/tiktok", "/oauth/instagram"):
+                self._handle_oauth_callback(path.rsplit("/", 1)[1], urllib.parse.parse_qs(parsed.query))
                 return
 
             if path == "/api/channel/avatar":
@@ -2586,6 +2824,14 @@ class StreamAppHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/clips/delete":
                 self._handle_clips_delete(body)
+                return
+            if path.startswith("/api/publish/") and self._publicar_bloqueado():
+                return
+            if path in ("/api/publish/add", "/api/publish/remove", "/api/publish/retry", "/api/publish/suggest", "/api/publish/send"):
+                self._handle_publish_post(path, body)
+                return
+            if path.startswith("/api/publish/accounts/"):
+                self._handle_publish_accounts_post(path, body)
                 return
             if path == "/api/clips/render-vertical":
                 self._handle_clips_render_vertical(body)
@@ -4373,6 +4619,237 @@ class StreamAppHandler(BaseHTTPRequestHandler):
             },
         )
 
+    def _handle_publish_queue(self, qs: dict[str, list[str]]) -> None:
+        import publisher
+
+        raw_ch = (qs.get("channel") or [""])[0].strip()
+        if not raw_ch:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Parâmetro 'channel' obrigatório."})
+            return
+        safe_ch = sanitize_channel_name(raw_ch)
+        itens = publisher.load_queue(safe_ch)
+        for it in itens:
+            arq = it.get("arquivo")
+            it["texto_post"] = publisher.post_text(it)
+            it["media_url"] = ("/api/media?path=" + urllib.parse.quote(arq, safe="")) if arq and Path(arq).exists() else ""
+        self._send_json(HTTPStatus.OK, {"channel": safe_ch, "itens": itens, "pasta": str(publisher.export_dir(safe_ch))})
+
+    def _handle_publish_post(self, path: str, body: dict[str, Any]) -> None:
+        import publisher
+
+        raw_ch = str(body.get("channel") or "").strip()
+        if not raw_ch:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Canal não informado."})
+            return
+        safe_ch = sanitize_channel_name(raw_ch)
+
+        if path == "/api/publish/suggest":
+            raw_path = str(body.get("path") or "").strip()
+            if not raw_path:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Informe o clipe."})
+                return
+            clip = _validate_safe_project_path(raw_path)
+            if not clip.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Clipe não encontrado."})
+                return
+            cfg, jogo_tag = _channel_ai_config(safe_ch)
+            entry, _ = _find_channel_entry(safe_ch)
+            jogo = ""
+            if entry and entry.get("url"):
+                try:
+                    jogo = detect_stream_category(str(entry["url"])).get("raw") or ""
+                except Exception:
+                    jogo = ""
+            sug = publisher.suggest_text(safe_ch, clip, cfg, jogo or ("" if jogo_tag == "geral" else jogo_tag))
+            self._send_json(HTTPStatus.OK, {"ok": True, **sug})
+            return
+
+        if path == "/api/publish/add":
+            raw_items = body.get("items") or []
+            if not isinstance(raw_items, list) or not raw_items:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Escolha pelo menos um clipe."})
+                return
+            destinos: dict[str, dict[str, str]] = {}
+            raw_dest = body.get("destinos") if isinstance(body.get("destinos"), dict) else {}
+            for rede, d in raw_dest.items():
+                if not isinstance(d, dict) or rede not in publisher.redes_ativas():
+                    continue
+                mod = publisher.rede_module(rede)
+                conta = str(d.get("conta") or "").strip()
+                if not mod.STORE.has(conta):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Escolha uma conta do {mod.NOME} conectada."})
+                    return
+                priv = mod.STORE.clean_privacy(str(d.get("privacidade") or ""))
+                destinos[rede] = {"conta": conta, "privacidade": priv}
+                mod.STORE.set_prefs(safe_ch, conta, priv)
+            limpos: list[dict[str, Any]] = []
+            for raw in raw_items:
+                if not isinstance(raw, dict):
+                    continue
+                item = dict(raw)
+                for k in ("src_path", "vertical_path"):
+                    v = str(item.get(k) or "").strip()
+                    item[k] = str(_validate_safe_project_path(v)) if v else ""
+                item["destinos"] = destinos
+                limpos.append(item)
+            criados = publisher.add_items(safe_ch, limpos)
+            PUBLISHER.wake()
+            n_gerar = sum(1 for c in criados if not c["usar_pronto"])
+            extra = f" ({n_gerar} vão ganhar o 9:16 agora)" if n_gerar else ""
+            if destinos:
+                nomes = ", ".join(publisher.rede_module(r).NOME for r in destinos)
+                extra += f"; depois vão para: {nomes}"
+            append_log("PUBLICAR", f"{len(criados)} clipe(s) na fila de publicação{extra}.", channel=safe_ch)
+            self._send_json(HTTPStatus.OK, {"ok": True, "message": f"{len(criados)} clipe(s) adicionados à fila.", "itens": criados})
+            return
+
+        item_id = str(body.get("id") or "").strip()
+        if path == "/api/publish/remove":
+            ok = publisher.remove_item(safe_ch, item_id)
+            self._send_json(HTTPStatus.OK if ok else HTTPStatus.CONFLICT, {"ok": ok} if ok else {"error": "Não dá para remover um item que está sendo gerado ou enviado."})
+            return
+        if path == "/api/publish/retry":
+            it = publisher.retry_item(safe_ch, item_id)
+            PUBLISHER.wake()
+            PUBLISHER.wake_uploads(reset_pause=True)
+            self._send_json(HTTPStatus.OK if it else HTTPStatus.NOT_FOUND, {"ok": bool(it)} if it else {"error": "Item não encontrado."})
+            return
+        if path == "/api/publish/send":
+            rede = str(body.get("rede") or "youtube")
+            if rede not in publisher.redes_ativas():
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Essa rede ainda não está disponível."})
+                return
+            mod = publisher.rede_module(rede)
+            conta = str(body.get("conta") or "").strip()
+            if not mod.STORE.has(conta):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Escolha uma conta do {mod.NOME} conectada."})
+                return
+            priv = mod.STORE.clean_privacy(str(body.get("privacidade") or ""))
+            it = publisher.set_destino(safe_ch, item_id, rede, conta, priv)
+            if not it:
+                self._send_json(HTTPStatus.CONFLICT, {"error": f"Esse clipe já foi (ou está sendo) enviado para o {mod.NOME}."})
+                return
+            mod.STORE.set_prefs(safe_ch, conta, priv)
+            PUBLISHER.wake_uploads(reset_pause=True)
+            self._send_json(HTTPStatus.OK, {"ok": True, "message": f"Vai para o {mod.NOME} ({mod.STORE.name(conta)})."})
+            return
+
+    def _publicar_bloqueado(self) -> bool:
+        """Aba Publicar desligada (publisher.PUBLICAR_ATIVO): responde 403 e devolve True."""
+        import publisher
+
+        if publisher.PUBLICAR_ATIVO:
+            return False
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "A aba Publicar ainda não está disponível (em breve)."})
+        return True
+
+    def _oauth_redirect_uri(self, mod: Any) -> str:
+        port = int(self.server.server_address[1])
+        return f"http://127.0.0.1:{port}{mod.CALLBACK_PATH}"
+
+    def _handle_publish_accounts(self, qs: dict[str, list[str]]) -> None:
+        import publisher
+
+        raw_ch = (qs.get("channel") or [""])[0]
+        safe_ch = sanitize_channel_name(raw_ch) if raw_ch else ""
+        redes: dict[str, Any] = {}
+        for rede in publisher.REDES:
+            mod = publisher.rede_module(rede)
+            info: dict[str, Any] = {"nome": mod.NOME, "ativa": rede in publisher.redes_ativas(), "privacidades": list(mod.PRIVACIDADES)}
+            if info["ativa"]:
+                client, origem = mod.get_client()
+                info.update({
+                    "app_configurado": bool(client),
+                    "app_origem": origem,
+                    "redirect_uri": self._oauth_redirect_uri(mod),
+                    "contas": mod.STORE.list(),
+                    "prefs": mod.STORE.prefs(safe_ch) if safe_ch else {},
+                })
+            redes[rede] = info
+        self._send_json(HTTPStatus.OK, {"redes": redes, "ordem": list(publisher.REDES)})
+
+    def _handle_publish_accounts_post(self, path: str, body: dict[str, Any]) -> None:
+        import publisher
+
+        rede = str(body.get("rede") or "youtube")
+        if rede not in publisher.redes_ativas():
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Essa rede ainda não está disponível."})
+            return
+        mod = publisher.rede_module(rede)
+        try:
+            if path == "/api/publish/accounts/client":
+                mod.import_client(str(body.get("json") or ""))
+                append_log("PUBLICAR", f"App do {mod.NOME} configurado.")
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+            if path == "/api/publish/accounts/client-remove":
+                mod.remove_imported_client()
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+            if path == "/api/publish/accounts/connect":
+                url = mod.start_auth(self._oauth_redirect_uri(mod))
+                aberto = False
+                try:
+                    import webbrowser
+
+                    aberto = bool(webbrowser.open(url))
+                except Exception:
+                    aberto = False
+                self._send_json(HTTPStatus.OK, {"ok": True, "url": url, "aberto": aberto})
+                return
+            if path == "/api/publish/accounts/remove":
+                ok = mod.remove_account(str(body.get("id") or ""))
+                if ok:
+                    append_log("PUBLICAR", f"Conta do {mod.NOME} desconectada.")
+                self._send_json(HTTPStatus.OK if ok else HTTPStatus.NOT_FOUND, {"ok": ok} if ok else {"error": "Conta não encontrada."})
+                return
+            if path == "/api/publish/accounts/prefs":
+                raw_ch = str(body.get("channel") or "").strip()
+                if raw_ch:
+                    mod.STORE.set_prefs(sanitize_channel_name(raw_ch), str(body.get("conta") or ""), str(body.get("privacidade") or ""))
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+        except mod.RedeError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Rota não encontrada."})
+
+    def _handle_oauth_callback(self, rede: str, qs: dict[str, list[str]]) -> None:
+        import html as _html
+
+        import publisher
+
+        state = (qs.get("state") or [""])[0]
+        code = (qs.get("code") or [""])[0]
+        erro = (qs.get("error") or [""])[0]
+        ok = False
+        if rede not in publisher.redes_ativas():
+            msg = "Essa rede ainda não está disponível."
+        elif erro:
+            msg = "Login cancelado." if erro in ("access_denied", "user_denied") else f"A rede recusou o login ({erro})."
+        elif not code or not state:
+            msg = "Resposta do login incompleta."
+        else:
+            mod = publisher.rede_module(rede)
+            try:
+                conta = mod.finish_auth(state, code)
+                ok = True
+                msg = f"Conta do {mod.NOME} conectada: {conta['nome']}"
+                append_log("PUBLICAR", msg)
+            except mod.RedeError as exc:
+                msg = str(exc)
+            except Exception as exc:
+                msg = f"Falha ao conectar: {exc}"
+        cor = "#22c55e" if ok else "#f87171"
+        page = f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>AutoClipStream</title></head>
+<body style="font-family:Segoe UI,system-ui,sans-serif;background:#0f1115;color:#e5e7eb;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+<div style="text-align:center;max-width:480px;padding:24px">
+<div style="font-size:42px;color:{cor}">{'&#10004;' if ok else '&#10006;'}</div>
+<h2 style="margin:8px 0">{_html.escape(msg)}</h2>
+<p style="color:#9ca3af">{'Pode fechar esta aba e voltar para o AutoClipStream.' if ok else 'Volte para o AutoClipStream e tente de novo.'}</p>
+</div></body></html>"""
+        self._send_bytes(HTTPStatus.OK, page.encode("utf-8"), "text/html; charset=utf-8")
+
     def _handle_clips_render_vertical(self, body: dict[str, Any]) -> None:
         raw_ch = str(body.get("channel") or "").strip()
         raw_video = str(body.get("video_path") or "").strip()
@@ -4762,6 +5239,7 @@ def main(argv: list[str] | None = None) -> int:
 
     AUTO_TRANSCRIBE.start()
     AUTO_CLIP.start()
+    PUBLISHER.start()
     threading.Thread(
         target=_model_preload_loop, args=(_PRELOAD_STOP,), daemon=True, name="model-preload"
     ).start()

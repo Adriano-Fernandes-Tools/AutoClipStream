@@ -40,6 +40,11 @@ ENV/
 # ==============================================================================
 canais/
 canais.json
+# Contas conectadas (YouTube etc.) e os apps das redes com as credenciais OAuth
+contas/
+youtube_client.json
+tiktok_client.json
+instagram_client.json
 /marketing/canais.md
 
 # ==============================================================================

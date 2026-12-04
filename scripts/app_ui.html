@@ -3298,6 +3298,7 @@ function renderMain() {
       <div class="tabs-bar">
         <button class="tab-btn ${state.activeTab === 'lotes' ? 'active' : ''}" onclick="switchTab('lotes')">Gravações &amp; Timelines ${(nRecs + lotesProc.length + lotesEd.length) ? `<span class="tab-n">${nRecs + lotesProc.length + lotesEd.length}</span>` : ''}</button>
         <button class="tab-btn ${state.activeTab === 'clips' ? 'active' : ''}" onclick="switchTab('clips')">Clipes &amp; Analytics ${nClips ? `<span class="tab-n">${nClips}</span>` : ''}</button>
+        <button class="tab-btn ${state.activeTab === 'publicar' ? 'active' : ''}" onclick="switchTab('publicar')">Publicar ${!state.publicarAtivo ? '<span class="tab-soon">em breve</span>' : pubBusyCount() ? `<span class="tab-n">${pubBusyCount()}</span>` : ''}</button>
         <button class="tab-btn ${state.activeTab === 'estado' ? 'active' : ''}" onclick="switchTab('estado')">Diário da Live</button>
         <button class="tab-btn ${state.activeTab === 'logs' ? 'active' : ''}" onclick="switchTab('logs')">Log ao vivo ${logCounts.err ? `<span class="tab-n err">${logCounts.err} erro(s)</span>` : (logCounts.warn ? `<span class="tab-n warn">${logCounts.warn} aviso(s)</span>` : '')}</button>
       </div>
@@ -3373,6 +3374,10 @@ function renderMain() {
         </div>
       </div>
 
+      <div id="tab-publicar" class="tab-panel ${state.activeTab === 'publicar' ? 'active' : ''}">
+        <div id="pubContainer"><div class="empty-state">Carregando clipes...</div></div>
+      </div>
+
       <div id="tab-estado" class="tab-panel ${state.activeTab === 'estado' ? 'active' : ''}">
         <div class="section-card">
           <div class="section-head">
@@ -3424,6 +3429,7 @@ function renderMain() {
   } else {
     loadDetails(ch.nome, true);
   }
+  if (state.activeTab === 'publicar') pubMount();
   if (state.activeTab === 'clips') {
     if (state.clipsCache[ch.nome] || state.analyticsCache[ch.nome]) {
       renderClipsTab();
@@ -3453,6 +3459,10 @@ function switchTab(tab) {
   renderMain();
   if (tab === 'clips' && state.selectedChannel) {
     loadClipsAndAnalytics(state.selectedChannel);
+  }
+  if (tab === 'publicar' && state.selectedChannel) {
+    if (state.publicarAtivo) pubLoadQueue(state.selectedChannel);
+    if (!state.clipsCache[state.selectedChannel]) loadClipsAndAnalytics(state.selectedChannel);
   }
 }
 
@@ -3530,6 +3540,16 @@ async function refreshState() {
       )
     ) || Boolean(document.querySelector('.modal-backdrop.open')) || isPlayingClip || Boolean(document.querySelector('.more-menu:not([hidden])'));
 
+    if (typeof data.publicar_ativo === 'boolean' && data.publicar_ativo !== state.publicarAtivo) {
+      state.publicarAtivo = data.publicar_ativo;
+      state._pubRoot = null;
+      state._pubDemoCh = null;
+      state.pub = { ch: null, sel: [], cur: null, meta: {}, fonte: {}, filtro: 'all' };
+      state.pubQueue = {};
+      state.pubAccounts = null;
+      state._clipsRoot = null;  // redesenha o player com/sem o botão Publicar
+      state._lastRenderSig = null;
+    }
     if (data.app_version) {
       const verTxt = 'v' + data.app_version;
       const sideVer = document.getElementById('sideVersionLabel');
@@ -5075,6 +5095,7 @@ async function loadClipsAndAnalytics(channelName) {
     ]);
     state.clipsCache[channelName] = clipsRes.clips || [];
     state.analyticsCache[channelName] = analyticsRes.blocks || [];
+    if (channelName === state.selectedChannel && state.activeTab === 'publicar') pubMount(true);
     if (channelName === state.selectedChannel && state.activeTab === 'clips') {
       const vid = document.getElementById('clipPreviewVideo');
       if (!vid || vid.paused || vid.ended) {
@@ -5234,6 +5255,7 @@ function renderClipsSectionOnly() {
               ${activeClip.has_srt ? `<button id="btnToggleSubs" type="button" class="btn btn-ghost btn-sm" onclick="toggleClipSubtitles()">${state.subtitlesOn ? 'Legenda: ON' : 'Legenda: OFF'}</button>` : ''}
               <button type="button" class="icon-btn" title="Abrir pasta dos cortes" onclick="openSubdir('${escapeHtml(chName)}','05_cortes_extraidos')">&#128194;</button>
               ${(!active.v && active.h) ? `<button type="button" class="btn btn-sm" onclick="openVerticalStudioByIdx(${active.h.idx})">&#128241; Converter p/ 9:16</button>` : ''}
+              ${state.publicarAtivo ? `<button type="button" class="btn btn-primary btn-sm" title="Preparar este clipe para postar nas redes" onclick="pubFromClip('${escapeHtml(active.key)}')">&#128228; Publicar</button>` : ''}
               <button type="button" class="btn btn-ghost btn-sm" style="color:#fca5a5;" onclick="deleteSelectedClip(${cur.idx})" title="Excluir esta versão do clipe">Excluir</button>
             </div>
           </div>
@@ -5883,6 +5905,752 @@ refreshState().then(() => {
   });
   runStartupChecks();
 });
+
+// ============================================================================
+// Aba Publicar: escolhe clipes, prepara o 9:16 + texto em para_postar/ e envia para as redes
+// ============================================================================
+state.pub = { ch: null, sel: [], cur: null, meta: {}, fonte: {}, filtro: 'all' };
+state.pubQueue = {};
+const PUB_STATUS = {
+  na_fila: ['Na fila', 'badge-purple'],
+  gerando_9x16: ['Gerando 9:16...', 'badge-purple'],
+  pronto: ['Pronto para postar', 'badge-green'],
+  erro: ['Erro', 'badge-red'],
+};
+
+function pubGroups() { return buildClipGroups(state.clipsCache[state.selectedChannel] || []); }
+function pubItemBusy(i) {
+  if (i.status === 'na_fila' || i.status === 'gerando_9x16') return true;
+  return Object.values(i.destinos || {}).some(d => d && (d.status === 'enviando' || (d.status === 'aguardando' && !d.erro && i.status !== 'erro')));
+}
+function pubBusyCount() {
+  const q = state.pubQueue[state.selectedChannel];
+  return q ? q.itens.filter(pubItemBusy).length : 0;
+}
+function pubResetIfChannelChanged() {
+  if (state.pub.ch !== state.selectedChannel) {
+    state.pub = { ch: state.selectedChannel, sel: [], cur: null, meta: {}, fonte: {}, filtro: 'all' };
+    state._pubRoot = null;
+  }
+}
+function pubEl(id) { return state._pubRoot?.querySelector('#' + id) || null; }
+
+function pubFromClip(key) {
+  pubResetIfChannelChanged();
+  if (!state.pub.sel.includes(key)) state.pub.sel.push(key);
+  state.pub.cur = key;
+  pubEnsureMeta(key);
+  switchTab('publicar');
+}
+
+async function pubLoadQueue(ch) {
+  if (!ch) return;
+  try {
+    const before = pubBusyCount();
+    state.pubQueue[ch] = await api(`/api/publish/queue?channel=${encodeURIComponent(ch)}`);
+    if (ch === state.selectedChannel && state.activeTab === 'publicar') pubRenderQueue();
+    if (ch === state.selectedChannel && before !== pubBusyCount()) rerenderMainNow();
+  } catch (_) {}
+}
+
+function pubMount(force = false) {
+  const container = document.getElementById('pubContainer');
+  const ch = state.selectedChannel;
+  if (!container || !ch) return;
+  const demo = !state.publicarAtivo;  // aba desligada: mostra a tela real borrada + "em breve"
+  pubResetIfChannelChanged();
+  if (!state.clipsCache[ch]) { if (demo) pubRenderSoonOnly(container); return; }  // "Carregando clipes..." até a lista chegar
+  if (demo) pubDemoState(ch);
+  const sig = pubGroups().map(g => `${g.key}:${g.v ? 1 : 0}:${g.mtime}`).join('|');
+  if (!force && state._pubRoot && state._pubRoot.dataset.ch === ch && state._pubRoot.dataset.sig === sig) {
+    if (state._pubRoot.parentElement !== container) { container.innerHTML = ''; container.appendChild(state._pubRoot); }
+    // Seleção mudou fora da aba (botão Publicar do player): redesenha lista e prévia.
+    if ((pubEl('pubPrep')?.dataset.key || '') !== (state.pub.cur || '')) { pubRenderSel(); pubRenderPrep(); }
+    return;
+  }
+  const keep = state._pubRoot && state._pubRoot.dataset.ch === ch;
+  const prevPrep = keep ? state._pubRoot.querySelector('#pubPrep') : null;
+  container.innerHTML = `
+    <div class="pub-root">
+      <div class="section-card">
+        <div class="section-head"><span class="section-title">Escolher clipes</span><span class="section-sub">da biblioteca de cortes de ${escapeHtml(ch)}</span></div>
+        <div id="pubSel"></div>
+        <div id="pubPrep"></div>
+      </div>
+      <div class="section-card">
+        <div class="section-head">
+          <span class="section-title">Fila de publicação</span>
+          <span class="section-sub">cada clipe fica pronto em <b>para_postar/</b>: o vídeo 9:16 e um .txt com o texto do post</span>
+          <div class="section-actions"><button class="btn btn-sm" onclick="pubOpenFolder()">&#128194; Abrir para_postar</button></div>
+        </div>
+        <div id="pubQueue"></div>
+      </div>
+      <div class="section-card">
+        <div class="section-head"><span class="section-title">Contas conectadas</span><span class="section-sub">onde os clipes são postados &middot; valem para todos os canais</span></div>
+        <div id="pubAccounts"></div>
+      </div>
+    </div>`;
+  state._pubRoot = container.querySelector('.pub-root');
+  state._pubRoot.dataset.ch = ch;
+  state._pubRoot.dataset.sig = sig;
+  if (demo) pubLock(state._pubRoot);
+  pubRenderSel();
+  // Mantém a prévia (o vídeo continua tocando) se o clipe em foco não mudou.
+  if (prevPrep && prevPrep.dataset.key === (state.pub.cur || '')) state._pubRoot.replaceChild(prevPrep, pubEl('pubPrep'));
+  else pubRenderPrep();
+  pubRenderQueue();
+  pubRenderAccounts();
+  if (demo) return;
+  if (!state.pubQueue[ch]) pubLoadQueue(ch);
+  if (!state.pubAccounts || state.pub.dest?.ch !== ch) pubLoadAccounts();
+}
+
+function pubRenderSel() {
+  const el = pubEl('pubSel');
+  if (!el) return;
+  const P = state.pub;
+  const groups = pubGroups();
+  if (!groups.length) { el.innerHTML = '<div class="empty-state">Nenhum clipe ainda. Gere cortes em Gravações &amp; Timelines.</div>'; return; }
+  const nV = groups.filter(g => g.v).length;
+  const shown = groups.filter(g => P.filtro !== 'v' || g.v);
+  const thumbOf = c => c.thumb_url ? `<img loading="lazy" src="${escapeHtml(c.thumb_url)}" alt="">` : '<img alt="">';
+  el.innerHTML = `
+    <div class="pub-legend">
+      <div class="seg-inline">
+        <button class="${P.filtro !== 'v' ? 'on' : ''}" onclick="state.pub.filtro='all';pubRenderSel()">Todos (${groups.length})</button>
+        <button class="${P.filtro === 'v' ? 'on' : ''}" onclick="state.pub.filtro='v';pubRenderSel()">Com 9:16 pronto (${nV})</button>
+      </div>
+      <span><span class="badge badge-green">9:16 pronto</span> usa a versão que você já fez no estúdio</span>
+      <span><span class="badge badge-dim">16:9</span> o 9:16 é gerado ao preparar, com o preset do canal</span>
+      ${P.sel.length ? `<button class="btn btn-ghost btn-sm" style="margin-left:auto" onclick="pubClearSel()">Limpar seleção (${P.sel.length})</button>` : ''}
+    </div>
+    <div class="pub-sel">
+      ${shown.map(g => {
+        const on = P.sel.includes(g.key);
+        const k = escapeHtml(g.key);
+        return `
+        <div class="pub-chip ${on ? 'on' : ''} ${P.cur === g.key ? 'cur' : ''}" title="${escapeHtml(g.title)}" onclick="${on ? `pubFocus('${k}')` : `pubToggleSel('${k}')`}">
+          <input type="checkbox" ${on ? 'checked' : ''} onclick="event.stopPropagation();pubToggleSel('${k}')" aria-label="Selecionar ${escapeHtml(g.title)}">
+          ${g.v ? `<span class="pub-vthumb">${thumbOf(g.v.clip)}</span>` : thumbOf((g.h || g.v).clip)}
+          <span class="pub-chip-txt"><span>${escapeHtml(g.title)}</span>
+            ${g.v ? '<span class="badge badge-green">9:16 pronto</span>' : '<span class="badge badge-dim">16:9</span>'}</span>
+        </div>`;
+      }).join('') || '<div class="empty-state">Nenhum clipe neste filtro.</div>'}
+    </div>`;
+}
+
+function pubToggleSel(key) {
+  const P = state.pub;
+  const i = P.sel.indexOf(key);
+  if (i >= 0) { P.sel.splice(i, 1); if (P.cur === key) P.cur = P.sel[0] || null; }
+  else { P.sel.push(key); P.cur = key; pubEnsureMeta(key); }
+  pubRenderSel();
+  pubRenderPrep();
+}
+function pubFocus(key) { state.pub.cur = key; pubRenderSel(); pubRenderPrep(); }
+function pubClearSel() { state.pub.sel = []; state.pub.cur = null; pubRenderSel(); pubRenderPrep(); }
+
+// Sugestões de texto uma por vez (a IA local responde um pedido de cada vez).
+let _pubSuggestChain = Promise.resolve();
+function pubEnsureMeta(key, force = false) {
+  const P = state.pub;
+  if (!force && P.meta[key]) return;
+  const g = pubGroups().find(x => x.key === key);
+  if (!g) return;
+  P.meta[key] = { ...(P.meta[key] || {}), titulo: P.meta[key]?.titulo || g.title, descricao: P.meta[key]?.descricao || '', loading: true, edited: false };
+  const ch = state.selectedChannel;
+  const path = (g.h || g.v).clip.path;
+  _pubSuggestChain = _pubSuggestChain.then(async () => {
+    try {
+      const r = await api('/api/publish/suggest', { method: 'POST', body: JSON.stringify({ channel: ch, path }) });
+      const m = P.meta[key];
+      if (!m || state.pub.ch !== ch) return;
+      if (!m.edited) {
+        m.titulo = r.titulo;
+        m.descricao = `${r.descricao}\n\n${(r.hashtags || []).map(t => '#' + t).join(' ')}`.trim();
+      }
+      m.origem = r.origem;
+    } catch (err) {
+      if (P.meta[key]) P.meta[key].origem = 'erro';
+    } finally {
+      if (P.meta[key]) P.meta[key].loading = false;
+      if (state.pub.cur === key && state.activeTab === 'publicar') pubRenderPrep();
+    }
+  });
+}
+function pubSetMeta(field, val) {
+  const m = state.pub.meta[state.pub.cur];
+  if (m) { m[field] = val; m.edited = true; }
+}
+function pubSetFonte(key, v) { state.pub.fonte[key] = v; pubRenderPrep(); }
+
+function pubRenderPrep() {
+  const el = pubEl('pubPrep');
+  if (!el) return;
+  const P = state.pub;
+  const ch = state.selectedChannel;
+  const groups = pubGroups();
+  const cur = groups.find(g => g.key === P.cur) || null;
+  el.dataset.key = cur ? cur.key : '';
+  if (!cur) {
+    el.innerHTML = `<div class="empty-state" style="padding:36px;">Marque um ou mais clipes acima, ou use o botão <b>&#128228; Publicar</b> no player de Clipes &amp; Analytics.</div>`;
+    return;
+  }
+  const m = P.meta[cur.key] || { titulo: cur.title, descricao: '' };
+  const k = escapeHtml(cur.key);
+  const usaPronto = Boolean(cur.v) && P.fonte[cur.key] !== 'gerar';
+  const vid = (usaPronto ? cur.v : (cur.h || cur.v)).clip;
+  const idx = P.sel.indexOf(cur.key);
+  const nota = usaPronto
+    ? `Vai exatamente o vídeo 9:16 que você fez no estúdio. Título e legenda já estão nele.`
+    : `O 9:16 é gerado ao preparar, com o preset do canal (layout, legenda e marca d'água do estúdio 9:16). A prévia mostra só um recorte no centro.`;
+  const origem = m.loading ? '<span class="badge badge-purple">&#129302; Gerando texto...</span>'
+    : m.origem === 'ia' ? '<span class="badge badge-purple">&#129302; Texto sugerido pela IA</span>'
+    : m.origem === 'auto' ? '<span class="badge badge-dim" title="Ative a IA do canal para textos melhores">Texto automático (sem IA)</span>' : '';
+  el.innerHTML = `
+    <div class="pub-grid">
+      <div>
+        <div class="pub-phone">
+          <video src="${escapeHtml(vid.media_url)}#t=1" muted autoplay loop playsinline style="object-fit:${usaPronto ? 'contain' : 'cover'}"></video>
+          ${usaPronto ? '' : `<span class="wm">@${escapeHtml(ch)}</span>`}
+        </div>
+        ${cur.v && cur.h ? `
+          <div class="seg-inline pub-fonte">
+            <button class="${usaPronto ? 'on' : ''}" onclick="pubSetFonte('${k}','pronto')">Usar 9:16 pronto</button>
+            <button class="${!usaPronto ? 'on' : ''}" onclick="pubSetFonte('${k}','gerar')">Gerar de novo</button>
+          </div>` : ''}
+        <div class="pub-phone-foot">
+          ${usaPronto ? '<span class="badge badge-green">9:16 pronto</span>' : '<span style="color:var(--text-muted)">Prévia do recorte</span>'}
+          ${cur.h ? `<button class="btn btn-ghost btn-sm" onclick="openVerticalStudioByIdx(${cur.h.idx})">&#9998; ${cur.v ? 'Refazer no estúdio' : 'Ajustar no estúdio 9:16'}</button>` : ''}
+        </div>
+        <div class="pub-note">${nota}</div>
+      </div>
+      <div class="pub-form">
+        <div class="pub-form-top">
+          <span style="font-size:12px;color:var(--text-muted);">Clipe ${idx + 1} de ${P.sel.length}</span>
+          <span style="display:flex;gap:6px;align-items:center;">${origem}
+            <button class="btn btn-ghost btn-sm" ${m.loading ? 'disabled' : ''} onclick="pubEnsureMeta('${k}', true);pubRenderPrep()">&#8635; Outro texto</button></span>
+        </div>
+        <div class="pub-field"><label>Título</label><input maxlength="100" value="${escapeHtml(m.titulo || '')}" oninput="pubSetMeta('titulo', this.value)"></div>
+        <div class="pub-field"><label>Descrição e hashtags</label><textarea rows="4" oninput="pubSetMeta('descricao', this.value)">${escapeHtml(m.descricao || '')}</textarea></div>
+        <div id="pubDest" class="pub-dest"></div>
+        <div class="pub-actions">
+          <span style="font-size:12px;color:var(--text-muted);">${P.sel.length > 1 ? `Cada um dos ${P.sel.length} clipes vai com o próprio título e texto.` : ''}</span>
+          <button id="pubGo" class="btn btn-primary" onclick="pubEnqueue()">&#128228; Preparar ${P.sel.length} clipe(s) para postar</button>
+        </div>
+      </div>
+    </div>`;
+  pubRenderDest();
+}
+
+async function pubEnqueue() {
+  const P = state.pub;
+  const ch = state.selectedChannel;
+  const groups = pubGroups();
+  const sel = P.sel.map(k => groups.find(g => g.key === k)).filter(Boolean);
+  if (!sel.length) { showToast('Escolha pelo menos um clipe.'); return; }
+  if (sel.some(g => P.meta[g.key]?.loading)) { showToast('Aguarde o texto dos clipes terminar de ser gerado.'); return; }
+  const items = sel.map(g => {
+    const m = P.meta[g.key] || {};
+    return {
+      titulo: (m.titulo || g.title).trim(),
+      descricao: (m.descricao || '').trim(),
+      src_path: g.h ? g.h.clip.path : '',
+      vertical_path: g.v ? g.v.clip.path : '',
+      usar_pronto: Boolean(g.v) && P.fonte[g.key] !== 'gerar',
+    };
+  });
+  const destinos = pubDestSelected();
+  try {
+    const r = await api('/api/publish/add', { method: 'POST', body: JSON.stringify({ channel: ch, items, destinos }) });
+    showToast(r.message || 'Adicionado à fila.');
+    P.sel = []; P.cur = null;
+    pubRenderSel(); pubRenderPrep();
+    await pubLoadQueue(ch);
+  } catch (err) { showToast(err.message); }
+}
+
+function pubRenderQueue() {
+  const el = pubEl('pubQueue');
+  if (!el) return;
+  const q = state.pubQueue[state.selectedChannel];
+  if (!q) { el.innerHTML = '<div class="empty-line">Carregando fila...</div>'; return; }
+  if (!q.itens.length) { el.innerHTML = '<div class="empty-state">Nada na fila ainda.</div>'; return; }
+  el.innerHTML = `
+    <table class="pub-q">
+      <tr><th>Clipe</th><th>Status</th><th>Redes</th><th></th></tr>
+      ${q.itens.map(it => {
+        const [lb, cls] = PUB_STATUS[it.status] || [it.status, 'badge-dim'];
+        const id = escapeHtml(it.id);
+        const acoes = [];
+        if (it.status === 'pronto') {
+          acoes.push(`<button class="btn btn-ghost btn-sm" onclick="pubCopyText('${id}')">&#10697; Copiar texto</button>`);
+          acoes.push(`<button class="btn btn-ghost btn-sm" onclick="pubOpenFolder('${id}')">&#128194; Mostrar</button>`);
+        }
+        const dests = Object.values(it.destinos || {}).filter(Boolean);
+        if (it.status === 'erro' || dests.some(d => d.status === 'erro' || (d.status === 'aguardando' && d.erro))) acoes.push(`<button class="btn btn-sm" onclick="pubRetry('${id}')">Tentar de novo</button>`);
+        if (it.status !== 'gerando_9x16' && !dests.some(d => d.status === 'enviando')) acoes.push(`<button class="btn btn-ghost btn-sm" title="Tirar da fila (o vídeo em para_postar/ continua lá)" onclick="pubRemove('${id}')">&times;</button>`);
+        return `<tr>
+          <td class="pub-q-t"><b>${escapeHtml(it.titulo || '(sem título)')}</b>
+            <span>${it.usar_pronto ? '9:16 pronto' : '9:16 gerado com o preset'} · ${escapeHtml((it.criado_em || '').replace('T', ' ').slice(0, 16))}</span></td>
+          <td><span class="badge ${cls}">${lb}</span>${it.erro ? `<div class="pub-err">${escapeHtml(it.erro)}</div>` : ''}</td>
+          <td class="pub-q-r">${pubDestHtml(it)}</td>
+          <td class="pub-q-a">${acoes.join('')}</td>
+        </tr>`;
+      }).join('')}
+    </table>`;
+}
+
+async function pubCopyText(id) {
+  const it = (state.pubQueue[state.selectedChannel]?.itens || []).find(i => i.id === id);
+  if (!it) return;
+  try {
+    await navigator.clipboard.writeText(it.texto_post);
+  } catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = it.texto_post; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+  }
+  showToast('Texto do post copiado.');
+}
+async function pubOpenFolder(id) {
+  const ch = state.selectedChannel;
+  const q = state.pubQueue[ch];
+  const it = id ? (q?.itens || []).find(i => i.id === id) : null;
+  const path = it?.arquivo ? it.arquivo.replace(/[\\/][^\\/]+$/, '') : q?.pasta;
+  try {
+    if (path) await api('/api/open-folder', { method: 'POST', body: JSON.stringify({ path }) });
+  } catch (err) { showToast('A pasta para_postar ainda não existe: prepare um clipe primeiro.'); }
+}
+async function pubRetry(id) {
+  try { await api('/api/publish/retry', { method: 'POST', body: JSON.stringify({ channel: state.selectedChannel, id }) }); } catch (err) { showToast(err.message); }
+  pubLoadQueue(state.selectedChannel);
+}
+async function pubRemove(id) {
+  try { await api('/api/publish/remove', { method: 'POST', body: JSON.stringify({ channel: state.selectedChannel, id }) }); } catch (err) { showToast(err.message); }
+  pubLoadQueue(state.selectedChannel);
+}
+// Aba desligada (publisher.PUBLICAR_ATIVO = False): a tela real aparece borrada, sem
+// clique nem teclado, com o aviso "em breve" por cima. Os dados de fundo são de
+// demonstração montados aqui (nenhuma rota /api/publish/* é chamada).
+function pubSoonCard() {
+  return `
+    <div class="pub-soon">
+      <div class="pub-soon-ico">&#128228;</div>
+      <h3>Publicar nas redes &mdash; em breve</h3>
+      <p>Daqui você vai escolher os clipes, revisar o título e as hashtags sugeridos pela IA e postar o 9:16 direto nas suas contas.</p>
+      <div class="pub-soon-nets">${pubNetIcon('youtube')} YouTube Shorts ${pubNetIcon('tiktok')} TikTok ${pubNetIcon('instagram')} Instagram Reels</div>
+      <p class="pub-soon-sub">Enquanto isso, o estúdio 9:16 continua em Clipes &amp; Analytics.</p>
+    </div>`;
+}
+function pubRenderSoonOnly(container) {
+  if (container.querySelector('.pub-soon')) return;
+  state._pubRoot = null;
+  container.innerHTML = `<div class="section-card">${pubSoonCard()}</div>`;
+}
+function pubLock(root) {
+  root.classList.add('pub-locked');
+  for (const el of root.children) { el.setAttribute('inert', ''); el.setAttribute('aria-hidden', 'true'); }
+  const ov = document.createElement('div');
+  ov.className = 'pub-soon-overlay';
+  ov.innerHTML = pubSoonCard();
+  root.appendChild(ov);
+}
+function pubDemoState(ch) {
+  if (state._pubDemoCh === ch) return;
+  state._pubDemoCh = ch;
+  const groups = pubGroups();
+  const P = state.pub;
+  const foco = groups.find(g => g.v) || groups[0];
+  P.sel = groups.slice(0, 3).map(g => g.key);
+  if (foco && !P.sel.includes(foco.key)) P.sel.push(foco.key);
+  P.cur = foco ? foco.key : null;
+  const tag = String(ch).toLowerCase().replace(/[^a-z0-9]/g, '');
+  for (const g of groups) P.meta[g.key] = { titulo: g.title, descricao: `Olha o que rolou na live! \n\n#${tag} #clips #shorts`, origem: 'ia', edited: true };
+  const conta = (rede, nome) => ({ nome, ativa: true, app_configurado: true, app_origem: 'embutido', privacidades: Object.keys(PUB_NETS[rede].priv), contas: [{ id: 'demo', nome, handle: '' }], prefs: {} });
+  state.pubAccounts = {
+    ordem: ['youtube', 'tiktok', 'instagram'],
+    redes: { youtube: conta('youtube', ch), tiktok: conta('tiktok', ch), instagram: conta('instagram', '@' + tag) },
+  };
+  P.dest = { ch, youtube: { on: true, conta: 'demo', privacidade: 'public' }, tiktok: { on: true, conta: 'demo', privacidade: 'public' }, instagram: { on: true, conta: 'demo', privacidade: 'public' } };
+  const agora = new Date().toISOString().slice(0, 16);
+  const d = (status, progresso = 100) => ({ conta: 'demo', privacidade: 'public', status, progresso, url: '#', erro: '' });
+  state.pubQueue[ch] = {
+    pasta: '',
+    itens: groups.slice(0, 3).map((g, i) => ({
+      id: 'demo' + i, titulo: g.title, usar_pronto: Boolean(g.v), criado_em: agora, status: 'pronto', erro: '', arquivo: '', texto_post: '',
+      destinos: i === 0 ? { youtube: d('enviado'), tiktok: d('enviando', 62), instagram: d('aguardando', 0) } : { youtube: d('enviado'), tiktok: d('enviado'), instagram: d('enviado') },
+    })),
+  };
+}
+
+// Enquanto a fila trabalha, atualiza o status (aba aberta: 3 s; fechada: no ritmo do contador).
+setInterval(() => {
+  const ch = state.selectedChannel;
+  if (!ch || document.hidden || !state.publicarAtivo) return;
+  if (pubBusyCount() > 0 || (state.activeTab === 'publicar' && !state.pubQueue[ch])) pubLoadQueue(ch);
+  // Login do Google aberto no navegador: confere a cada 3 s se a conta chegou (até 3 min).
+  if (state.pubConnecting) {
+    if (state.pubConnecting.ate > Date.now()) pubLoadAccounts();
+    else { state.pubConnecting = null; pubRenderAccounts(); }
+  }
+}, 3000);
+
+// --- Redes: contas conectadas e envio -------------------------------------
+// Cada rede vem de /api/publish/accounts. Rede com "ativa: false" (publisher.REDES_ATIVAS)
+// aparece como "em breve"; ao ativar no backend, esta mesma tela passa a funcionar para ela.
+state.pubAccounts = null;
+state.pubConnecting = null;  // { rede, ate }
+state.pubAuthUrl = '';
+const PUB_NETS = {
+  youtube: { icon: '&#9654;', cls: 'yt', priv: { public: 'Público', unlisted: 'Não listado', private: 'Privado' } },
+  tiktok: { icon: '&#9834;', cls: 'tt', priv: { public: 'Todos', followers: 'Seguidores', friends: 'Amigos', private: 'Só eu' } },
+  instagram: { icon: '&#9673;', cls: 'ig', priv: { public: 'Público' } },
+};
+function pubNetOrder() { return state.pubAccounts?.ordem || Object.keys(PUB_NETS); }
+function pubNet(rede) { return state.pubAccounts?.redes?.[rede] || null; }
+function pubNetName(rede) { return pubNet(rede)?.nome || rede; }
+function pubNetReady(rede) { const n = pubNet(rede); return Boolean(n && n.ativa && n.app_configurado && (n.contas || []).length); }
+function pubNetIcon(rede) { const u = PUB_NETS[rede] || {}; return `<span class="pub-net ${u.cls || ''}">${u.icon || '&#9679;'}</span>`; }
+
+let _pubAccLoading = false;
+async function pubLoadAccounts() {
+  if (_pubAccLoading) return;
+  _pubAccLoading = true;
+  const ch = state.selectedChannel;
+  try {
+    const r = await api(`/api/publish/accounts?channel=${encodeURIComponent(ch || '')}`);
+    const prev = state.pubAccounts;
+    state.pubAccounts = r;
+    const P = state.pub;
+    if (!P.dest || P.dest.ch !== ch) P.dest = { ch };
+    for (const rede of pubNetOrder()) {
+      const n = r.redes[rede];
+      if (!n || !n.ativa) { delete P.dest[rede]; continue; }
+      const contas = n.contas || [];
+      let D = P.dest[rede];
+      if (!D) {
+        const pr = n.prefs || {};
+        D = P.dest[rede] = { on: Boolean(pr.conta), conta: pr.conta || '', privacidade: pr.privacidade || n.privacidades[0] };
+      } else if (D.conta && !contas.some(c => c.id === D.conta)) { D.conta = ''; D.on = false; }
+      if (!D.conta && contas.length) D.conta = contas[0].id;
+      const C = state.pubConnecting;
+      if (C && C.rede === rede && prev?.redes?.[rede]) {
+        const nova = contas.find(c => !(prev.redes[rede].contas || []).some(x => x.id === c.id));
+        if (nova) {
+          state.pubConnecting = null;
+          D.conta = nova.id; D.on = true;
+          showToast(`Conta do ${n.nome} conectada: ${nova.nome}`);
+        }
+      }
+    }
+    if (state.activeTab === 'publicar') { pubRenderAccounts(); pubRenderDest(); pubRenderQueue(); }
+  } catch (_) {
+  } finally { _pubAccLoading = false; }
+}
+
+function pubSetDest(rede, field, val) {
+  const D = state.pub.dest?.[rede];
+  if (!D) return;
+  D[field] = val;
+  const contas = pubNet(rede)?.contas || [];
+  if (field === 'on' && val && !D.conta && contas.length) D.conta = contas[0].id;
+  pubRenderDest();
+}
+function pubDestSelected() {
+  const out = {};
+  for (const rede of pubNetOrder()) {
+    const D = state.pub.dest?.[rede];
+    if (D && D.on && D.conta && pubNetReady(rede)) out[rede] = { conta: D.conta, privacidade: D.privacidade };
+  }
+  return out;
+}
+
+function pubRenderDest() {
+  const el = pubEl('pubDest');
+  if (!el) return;
+  const A = state.pubAccounts;
+  const rows = pubNetOrder().map(rede => {
+    const n = pubNet(rede);
+    const u = PUB_NETS[rede] || { priv: {} };
+    const nome = n?.nome || rede;
+    if (!n || !n.ativa) {
+      return `<div class="pub-dest-row off"><label><input type="checkbox" disabled> ${pubNetIcon(rede)} ${escapeHtml(nome)}</label><span class="badge badge-dim">em breve</span></div>`;
+    }
+    const D = state.pub.dest?.[rede] || {};
+    const can = pubNetReady(rede);
+    const on = can && D.on;
+    let ctl;
+    if (!can) ctl = `<span class="pub-dest-hint">Nenhuma conta conectada.</span> <button class="btn btn-ghost btn-sm" onclick="pubEl('pubAccounts')?.scrollIntoView({behavior:'smooth', block:'center'})">Conectar conta</button>`;
+    else {
+      const privs = n.privacidades || ['public'];
+      ctl = `
+        <select ${on ? '' : 'disabled'} title="Conta" onchange="pubSetDest('${rede}', 'conta', this.value)">${n.contas.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === D.conta ? 'selected' : ''}>${escapeHtml(c.nome)}</option>`).join('')}</select>
+        ${privs.length > 1 ? `<select ${on ? '' : 'disabled'} title="Quem pode ver" onchange="pubSetDest('${rede}', 'privacidade', this.value)">${privs.map(v => `<option value="${v}" ${v === D.privacidade ? 'selected' : ''}>${escapeHtml(u.priv[v] || v)}</option>`).join('')}</select>` : ''}`;
+    }
+    return `
+      <div class="pub-dest-row ${can ? '' : 'off'}">
+        <label><input type="checkbox" ${on ? 'checked' : ''} ${can ? '' : 'disabled'} onchange="pubSetDest('${rede}', 'on', this.checked)"> ${pubNetIcon(rede)} ${escapeHtml(nome)}</label>
+        <span class="pub-dest-ctl">${ctl}</span>
+      </div>`;
+  }).join('');
+  const algum = Object.keys(pubDestSelected()).length > 0;
+  el.innerHTML = `
+    <div class="pub-dest-h">Onde postar <span>quando o clipe fica pronto, ele sobe sozinho</span></div>
+    ${A ? rows : '<span class="pub-dest-hint">Carregando contas...</span>'}
+    ${algum ? '' : '<div class="pub-dest-hint">Sem rede marcada, o clipe só fica pronto em para_postar/ para você postar.</div>'}`;
+  const go = pubEl('pubGo');
+  const n = state.pub.sel.length;
+  if (go) go.innerHTML = algum ? `&#128228; Preparar e postar ${n} clipe(s)` : `&#128228; Preparar ${n} clipe(s) para postar`;
+}
+
+function pubDestHtml(it) {
+  const id = escapeHtml(it.id);
+  const linhas = [];
+  const botoes = [];
+  for (const rede of pubNetOrder()) {
+    const d = (it.destinos || {})[rede];
+    const n = pubNet(rede);
+    const nome = escapeHtml(n?.nome || rede);
+    if (!d) {
+      if (it.status === 'pronto' && pubNetReady(rede)) botoes.push(`<button class="btn btn-ghost btn-sm" title="Enviar ao ${nome}" onclick="pubSendTo('${id}', '${rede}')">${pubNetIcon(rede)} Enviar</button>`);
+      continue;
+    }
+    const conta = n?.contas?.find(c => c.id === d.conta)?.nome || '';
+    const tip = escapeHtml([n?.nome, conta, (PUB_NETS[rede]?.priv || {})[d.privacidade]].filter(Boolean).join(' · '));
+    if (d.status === 'enviado') {
+      linhas.push(`<a class="badge badge-green pub-yt-link" href="${escapeHtml(d.url)}" target="_blank" rel="noopener" title="${tip}">${PUB_NETS[rede]?.icon || ''} No ${nome} &#8599;</a>${d.erro ? `<div class="pub-q-dim" style="font-size:11px">${escapeHtml(d.erro)}</div>` : ''}`);
+    } else if (d.status === 'enviando') {
+      const pct = Math.round(d.progresso || 0);
+      linhas.push(`<div class="pub-up" title="${tip}"><span>Enviando ao ${nome} ${pct}%</span><i><b class="${PUB_NETS[rede]?.cls || ''}" style="width:${Math.max(2, pct)}%"></b></i></div>`);
+    } else if (d.status === 'erro') {
+      linhas.push(`<span class="badge badge-red" title="${tip}">${nome}: erro</span><div class="pub-err">${escapeHtml(d.erro || '')}</div>`);
+    } else {
+      const quando = it.status === 'pronto' ? (d.erro ? 'aguardando' : 'na fila de envio') : it.status === 'erro' ? 'parado' : 'depois de pronto';
+      linhas.push(`<span class="badge badge-purple" title="${tip}">${nome}: ${quando}</span>${d.erro ? `<div class="pub-err">${escapeHtml(d.erro)}</div>` : ''}`);
+    }
+  }
+  if (!linhas.length && !botoes.length) return '<span class="pub-q-dim">&mdash;</span>';
+  return `<div class="pub-q-redes">${linhas.map(l => `<div>${l}</div>`).join('')}${botoes.length ? `<div class="pub-q-send">${botoes.join('')}</div>` : ''}</div>`;
+}
+
+async function pubSendTo(id, rede) {
+  const n = pubNet(rede);
+  const D = state.pub.dest?.[rede] || {};
+  const conta = D.conta || n?.contas?.[0]?.id;
+  if (!conta) { showToast(`Conecte uma conta do ${pubNetName(rede)} primeiro.`); return; }
+  try {
+    const r = await api('/api/publish/send', { method: 'POST', body: JSON.stringify({ channel: state.selectedChannel, id, rede, conta, privacidade: D.privacidade || (n?.privacidades || ['public'])[0] }) });
+    showToast(r.message || `Enviando ao ${pubNetName(rede)}.`);
+  } catch (err) { showToast(err.message); }
+  pubLoadQueue(state.selectedChannel);
+}
+
+// Como criar o app de cada rede (só aparece enquanto o app não está configurado).
+function pubSetupHtml(rede) {
+  if (rede === 'youtube') return `
+    <p>Para postar, o programa precisa de um <b>app do Google</b> com acesso à API do YouTube. Isso é feito uma vez só:</p>
+    <ol>
+      <li>No <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a>, crie um projeto.</li>
+      <li>Em <b>APIs e serviços &rarr; Biblioteca</b>, ative a <b>YouTube Data API v3</b>.</li>
+      <li>Em <b>Tela de permissão OAuth</b>, escolha <b>Externo</b>, preencha o nome do app e clique em <b>Publicar app</b> (em modo de teste, o login expira a cada 7 dias).</li>
+      <li>Em <b>Credenciais &rarr; Criar credenciais &rarr; ID do cliente OAuth</b>, escolha <b>App para computador</b> e baixe o JSON.</li>
+      <li>Importe o arquivo aqui:</li>
+    </ol>
+    <label class="btn btn-primary btn-sm">Importar arquivo do Google (.json)<input type="file" accept=".json,application/json" hidden onchange="pubImportClientFile('youtube', this)"></label>
+    <div class="pub-dest-hint">Regras do Google para apps novos: os vídeos enviados ficam <b>privados</b> até o app passar pela auditoria da API do YouTube, e a cota padrão dá uns 6 envios por dia. No login, o Google avisa que o app não foi verificado: clique em <b>Avançado &rarr; Acessar</b>.</div>`;
+  if (rede === 'tiktok') return `
+    <p>Para postar, o programa precisa de um <b>app do TikTok</b>:</p>
+    <ol>
+      <li>No <a href="https://developers.tiktok.com/" target="_blank" rel="noopener">TikTok for Developers</a>, crie um app com <b>Login Kit</b> (Desktop) e <b>Content Posting API</b> (Direct Post).</li>
+      <li>Peça os escopos <b>user.info.basic</b> e <b>video.publish</b> e cadastre o redirect <code>${escapeHtml(pubNet(rede)?.redirect_uri || '')}</code>.</li>
+      <li>Copie o <b>Client key</b> e o <b>Client secret</b>:</li>
+    </ol>
+    <div class="pub-acc-form">
+      <input id="pubCfg_tiktok_client_key" placeholder="Client key">
+      <input id="pubCfg_tiktok_client_secret" placeholder="Client secret" type="password">
+      <button class="btn btn-primary btn-sm" onclick="pubImportClientFields('tiktok', ['client_key', 'client_secret'])">Salvar app do TikTok</button>
+    </div>
+    <div class="pub-dest-hint">Até o app passar pela auditoria do TikTok, os posts saem como <b>só eu</b> (privados) e poucas contas conseguem conectar.</div>`;
+  if (rede === 'instagram') return `
+    <p>Para postar, o programa precisa de um <b>app da Meta</b> e de uma conta <b>profissional</b> do Instagram (Criador ou Empresa):</p>
+    <ol>
+      <li>No <a href="https://developers.facebook.com/" target="_blank" rel="noopener">Meta for Developers</a>, crie um app com <b>Instagram &rarr; API com login do Instagram</b>.</li>
+      <li>Peça as permissões <b>instagram_business_basic</b> e <b>instagram_business_content_publish</b>.</li>
+      <li>Cadastre o redirect (a Meta pede HTTPS): <code>${escapeHtml(pubNet(rede)?.redirect_uri || '')}</code> ou uma página HTTPS sua que repasse para ele.</li>
+    </ol>
+    <div class="pub-acc-form">
+      <input id="pubCfg_instagram_app_id" placeholder="ID do app do Instagram">
+      <input id="pubCfg_instagram_app_secret" placeholder="Chave secreta do app" type="password">
+      <input id="pubCfg_instagram_redirect_uri" placeholder="Redirect HTTPS (opcional)">
+      <button class="btn btn-primary btn-sm" onclick="pubImportClientFields('instagram', ['app_id', 'app_secret', 'redirect_uri'])">Salvar app do Instagram</button>
+    </div>
+    <div class="pub-dest-hint">Contas que não são da equipe do app só conseguem conectar depois da revisão do app pela Meta.</div>`;
+  return '';
+}
+
+function pubRenderAccounts() {
+  const el = pubEl('pubAccounts');
+  if (!el) return;
+  const A = state.pubAccounts;
+  if (!A) { el.innerHTML = '<div class="empty-line">Carregando contas...</div>'; return; }
+  const C = state.pubConnecting && state.pubConnecting.ate > Date.now() ? state.pubConnecting : null;
+  el.innerHTML = pubNetOrder().map(rede => {
+    const n = A.redes[rede];
+    const nome = escapeHtml(n?.nome || rede);
+    if (!n || !n.ativa) return `<div class="pub-acc-net off"><div class="pub-acc-h">${pubNetIcon(rede)} ${nome} <span class="badge badge-dim">em breve</span></div></div>`;
+    const esperando = C && C.rede === rede;
+    const body = !n.app_configurado ? `<div class="pub-acc-setup">${pubSetupHtml(rede)}</div>` : `
+      <div class="pub-acc-list">
+        ${(n.contas || []).map(c => `
+          <div class="pub-acc">
+            ${c.avatar ? `<img src="${escapeHtml(c.avatar)}" alt="" referrerpolicy="no-referrer">` : `<span class="pub-acc-ini ${PUB_NETS[rede]?.cls || ''}">${escapeHtml((c.nome || '?').replace('@', '').slice(0, 1).toUpperCase())}</span>`}
+            <span class="pub-acc-n"><b>${escapeHtml(c.nome)}</b><span>${escapeHtml(c.handle || n.nome)}</span></span>
+            <button class="btn btn-ghost btn-sm" onclick="pubDisconnect('${rede}', '${escapeHtml(c.id)}')">Desconectar</button>
+          </div>`).join('') || '<div class="pub-dest-hint">Nenhuma conta conectada ainda.</div>'}
+      </div>
+      <div class="pub-acc-actions">
+        <button class="btn btn-primary btn-sm" onclick="pubConnect('${rede}')" ${esperando ? 'disabled' : ''}>${esperando ? 'Termine o login no navegador...' : `+ Conectar conta do ${nome}`}</button>
+        ${esperando && state.pubAuthUrl ? `<a href="${escapeHtml(state.pubAuthUrl)}" target="_blank" rel="noopener">abrir o login de novo</a>` : ''}
+        ${n.app_origem === 'importado' ? `<button class="btn btn-ghost btn-sm" onclick="pubRemoveClient('${rede}')">Trocar app</button>` : ''}
+      </div>`;
+    return `<div class="pub-acc-net"><div class="pub-acc-h">${pubNetIcon(rede)} ${nome}</div>${body}</div>`;
+  }).join('');
+}
+
+async function pubSaveClient(rede, json) {
+  try {
+    await api('/api/publish/accounts/client', { method: 'POST', body: JSON.stringify({ rede, json }) });
+    showToast(`App do ${pubNetName(rede)} configurado. Agora conecte a sua conta.`);
+  } catch (err) { showToast(err.message); }
+  pubLoadAccounts();
+}
+async function pubImportClientFile(rede, input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  const txt = await f.text();
+  input.value = '';
+  pubSaveClient(rede, txt);
+}
+function pubImportClientFields(rede, campos) {
+  const data = {};
+  for (const c of campos) data[c] = (pubEl(`pubCfg_${rede}_${c}`)?.value || '').trim();
+  pubSaveClient(rede, JSON.stringify(data));
+}
+async function pubConnect(rede) {
+  try {
+    const r = await api('/api/publish/accounts/connect', { method: 'POST', body: JSON.stringify({ rede }) });
+    state.pubAuthUrl = r.url;
+    state.pubConnecting = { rede, ate: Date.now() + 180000 };
+    if (!r.aberto) window.open(r.url, '_blank', 'noopener');
+    showToast(`Faça o login do ${pubNetName(rede)} no navegador e autorize o envio de vídeos.`);
+    pubRenderAccounts();
+  } catch (err) { showToast(err.message); }
+}
+async function pubDisconnect(rede, id) {
+  const c = pubNet(rede)?.contas?.find(x => x.id === id);
+  if (!confirm(`Desconectar a conta do ${pubNetName(rede)} "${c ? c.nome : id}"? Os envios pendentes dela vão dar erro até você conectar de novo.`)) return;
+  try { await api('/api/publish/accounts/remove', { method: 'POST', body: JSON.stringify({ rede, id }) }); } catch (err) { showToast(err.message); }
+  pubLoadAccounts();
+}
+async function pubRemoveClient(rede) {
+  if (!confirm(`Remover o app do ${pubNetName(rede)} importado? As contas continuam salvas, mas só voltam a enviar depois de importar o app de novo.`)) return;
+  try { await api('/api/publish/accounts/client-remove', { method: 'POST', body: JSON.stringify({ rede }) }); } catch (err) { showToast(err.message); }
+  pubLoadAccounts();
+}
 </script>
+<style>
+.badge-red { background: var(--red-bg); color: #fca5a5; }
+.pub-legend { display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:10px 14px 0; font-size:12px; color:var(--text-muted); }
+.pub-sel { display:flex; gap:8px; flex-wrap:wrap; padding:10px 14px 12px; border-bottom:1px solid var(--hairline); max-height:230px; overflow:auto; }
+.pub-chip { display:flex; gap:8px; align-items:center; padding:5px 8px 5px 6px; border:1px solid var(--hairline-strong); border-radius:9px; cursor:pointer; font-size:12px; max-width:300px; }
+.pub-chip:hover { background: var(--bg-surface-hover); }
+.pub-chip.on { border-color:var(--accent-border); background:var(--accent-bg); }
+.pub-chip.cur { box-shadow: 0 0 0 1px var(--accent); }
+.pub-chip img { width:48px; height:27px; object-fit:cover; border-radius:5px; background:#000; flex:none; }
+.pub-chip .pub-vthumb { width:48px; height:27px; display:grid; place-items:center; background:#000; border-radius:5px; flex:none; }
+.pub-chip .pub-vthumb img { width:16px; height:27px; border-radius:2px; }
+.pub-chip-txt { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.pub-chip-txt > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pub-chip-txt .badge { align-self:flex-start; font-size:10px; padding:1px 6px; }
+.pub-grid { display:grid; grid-template-columns: 250px minmax(0,1fr); gap:18px; padding:14px; }
+.pub-phone { width:236px; height:420px; border-radius:22px; border:2px solid var(--hairline-strong); background:#000; position:relative; overflow:hidden; }
+.pub-phone video { width:100%; height:100%; display:block; }
+.pub-phone .wm { position:absolute; top:10px; left:10px; font-size:11px; color:#fff; background:rgba(0,0,0,.55); padding:2px 8px; border-radius:6px; }
+.pub-fonte { margin-top:8px; width:236px; display:flex; }
+.pub-fonte button { flex:1; }
+.pub-phone-foot { display:flex; gap:6px; align-items:center; justify-content:space-between; margin-top:8px; width:236px; font-size:11.5px; }
+.pub-note { font-size:11px; color:var(--text-dim); margin-top:6px; width:236px; line-height:1.45; }
+.pub-form { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.pub-form-top { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+.pub-field label { display:block; font-size:11.5px; color:var(--text-muted); margin-bottom:4px; }
+.pub-field input, .pub-field textarea { width:100%; background:var(--bg-input); border:1px solid var(--hairline-strong); color:var(--text); border-radius:7px; padding:7px 10px; font:inherit; font-size:13px; resize:vertical; }
+.pub-actions { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-top:auto; }
+.pub-q { width:100%; border-collapse:collapse; font-size:12.5px; }
+.pub-q td, .pub-q th { padding:9px 14px; border-top:1px solid var(--hairline); text-align:left; vertical-align:middle; }
+.pub-q th { color:var(--text-muted); font-weight:500; font-size:11.5px; border-top:none; }
+.pub-q-t b { display:block; font-weight:600; max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pub-q-t span { font-size:11px; color:var(--text-dim); }
+.pub-q-a { text-align:right; white-space:nowrap; }
+.pub-err { font-size:11px; color:#fca5a5; margin-top:3px; }
+.pub-q-r { min-width:170px; }
+.tab-soon { font-size:9.5px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--text-dim); border:1px solid var(--hairline-strong); border-radius:999px; padding:1px 6px; margin-left:4px; }
+.pub-soon { text-align:center; padding:48px 24px; }
+.pub-locked { position:relative; }
+.pub-locked > :not(.pub-soon-overlay) { filter: blur(5px) saturate(.8); opacity:.75; pointer-events:none; user-select:none; }
+.pub-soon-overlay { position:absolute; inset:0; z-index:5; display:flex; justify-content:center; align-items:flex-start; padding-top:110px; background:rgba(10,12,16,.25); border-radius:12px; }
+.pub-soon-overlay .pub-soon { position:sticky; top:110px; max-width:560px; background:var(--bg-surface, #15181f); border:1px solid var(--hairline-strong); border-radius:16px; box-shadow:0 20px 60px rgba(0,0,0,.55); padding:34px 30px; }
+.pub-soon-ico { font-size:38px; margin-bottom:6px; }
+.pub-soon h3 { margin:0 0 8px; font-size:17px; }
+.pub-soon p { color:var(--text-muted); font-size:13px; max-width:520px; margin:0 auto 14px; line-height:1.5; }
+.pub-soon-nets { display:flex; gap:8px; align-items:center; justify-content:center; font-size:12.5px; color:var(--text-muted); margin-bottom:14px; }
+.pub-soon-nets .pub-net { margin-left:8px; }
+.pub-soon .pub-soon-sub { font-size:12px; color:var(--text-dim); margin-bottom:0; }
+.pub-q-dim { color:var(--text-dim); }
+.pub-yt-link { text-decoration:none; }
+.pub-up { display:flex; flex-direction:column; gap:4px; font-size:11.5px; color:var(--text-muted); }
+.pub-up i { display:block; height:5px; border-radius:3px; background:var(--hairline-strong); overflow:hidden; }
+.pub-up i b { display:block; height:100%; background:#ef4444; transition:width .4s; }
+.pub-up i b.tt { background:#22d3ee; }
+.pub-up i b.ig { background:linear-gradient(90deg,#f59e0b,#ec4899,#8b5cf6); }
+.pub-q-redes { display:flex; flex-direction:column; gap:6px; }
+.pub-q-send { display:flex; gap:4px; flex-wrap:wrap; }
+.pub-q-send .pub-net { width:16px; height:16px; font-size:8px; border-radius:4px; }
+.pub-acc-form { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.pub-acc-form input { background:var(--bg-input); border:1px solid var(--hairline-strong); color:var(--text); border-radius:6px; padding:5px 9px; font:inherit; font-size:12px; min-width:200px; }
+.pub-acc-setup code { font-size:11px; background:var(--bg-input); padding:1px 5px; border-radius:4px; }
+.pub-acc-ini.tt { background:#111; border:1px solid #444; }
+.pub-acc-ini.ig { background:linear-gradient(45deg,#f59e0b,#ec4899,#8b5cf6); }
+.pub-dest { border:1px solid var(--hairline); border-radius:9px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
+.pub-dest-h { font-size:11.5px; color:var(--text-muted); font-weight:600; }
+.pub-dest-h span { font-weight:400; color:var(--text-dim); margin-left:6px; }
+.pub-dest-row { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13px; }
+.pub-dest-row label { display:flex; align-items:center; gap:7px; cursor:pointer; }
+.pub-dest-row.off label { cursor:default; color:var(--text-dim); }
+.pub-dest-ctl { display:flex; gap:6px; align-items:center; }
+.pub-dest-ctl select { background:var(--bg-input); border:1px solid var(--hairline-strong); color:var(--text); border-radius:6px; padding:4px 8px; font:inherit; font-size:12px; max-width:200px; }
+.pub-dest-ctl select:disabled { opacity:.5; }
+.pub-dest-hint { font-size:11.5px; color:var(--text-dim); line-height:1.45; }
+.pub-net { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:6px; font-size:10px; color:#fff; flex:none; }
+.pub-net.yt { background:#ef4444; }
+.pub-net.tt { background:#111; border:1px solid #444; }
+.pub-net.ig { background:linear-gradient(45deg,#f59e0b,#ec4899,#8b5cf6); }
+.pub-acc-net { padding:12px 14px; border-top:1px solid var(--hairline); }
+.pub-acc-net:first-child { border-top:none; }
+.pub-acc-net.off .pub-acc-h { color:var(--text-dim); }
+.pub-acc-h { display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; }
+.pub-acc-setup { font-size:12.5px; color:var(--text-muted); margin-top:8px; line-height:1.5; }
+.pub-acc-setup ol { margin:6px 0 10px 18px; padding:0; }
+.pub-acc-setup a, .pub-acc-actions a { color:var(--accent); }
+.pub-acc-setup .pub-dest-hint { margin-top:10px; }
+.pub-acc-list { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+.pub-acc { display:flex; align-items:center; gap:10px; padding:6px 8px; border:1px solid var(--hairline); border-radius:9px; max-width:520px; }
+.pub-acc img, .pub-acc-ini { width:30px; height:30px; border-radius:50%; flex:none; object-fit:cover; }
+.pub-acc-ini { display:grid; place-items:center; background:#ef4444; color:#fff; font-weight:700; font-size:13px; }
+.pub-acc-n { display:flex; flex-direction:column; min-width:0; flex:1; font-size:12.5px; }
+.pub-acc-n span { font-size:11px; color:var(--text-dim); }
+.pub-acc-actions { display:flex; gap:10px; align-items:center; margin-top:10px; flex-wrap:wrap; font-size:12px; }
+@media (max-width: 900px) { .pub-grid { grid-template-columns: 1fr; } }
+</style>
 </body>
 </html>
