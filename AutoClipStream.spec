@@ -15,6 +15,12 @@ datas = [
     (str(ROOT / "LICENSE"), "."),
 ]
 
+# Apps das redes (credenciais OAuth) para a aba Publicar: ficam fora do git.
+# Se existirem na raiz do projeto, vão junto no build e os usuários só precisam fazer login.
+for _rede in ("youtube", "tiktok", "instagram"):
+    if (ROOT / f"{_rede}_client.json").exists():
+        datas.append((str(ROOT / f"{_rede}_client.json"), "."))
+
 binaries = []
 
 hiddenimports = [
@@ -27,6 +33,11 @@ hiddenimports = [
     "llama_manager",
     "chat_capture",
     "channel_avatar",
+    "publisher",
+    "redes_comum",
+    "youtube_uploader",
+    "tiktok_uploader",
+    "instagram_uploader",
     "premiere_xml",
     "timeline_exporters",
     "auto_clip",
